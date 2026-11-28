@@ -55,6 +55,9 @@ def main():
             "description": m.get("description", ""),
             "uses": m.get("uses", []),
             "file": "dist/" + name + ".korie",
+            # How the Korie Store shows it: an icon name and one or two colours.
+            **({"icon": m["icon"]} if m.get("icon") else {}),
+            **({"colors": m["colors"]} if m.get("colors") else {}),
         })
         print(f"packed {name} {m.get('version', '1.0')}  ({os.path.getsize(out) // 1024} KB)")
     with open(os.path.join(ROOT, "index.json"), "w", encoding="utf-8") as f:

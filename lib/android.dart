@@ -63,13 +63,30 @@ class Android {
   static bool get on => Platform.isAndroid;
 
   static final _listeners = <String, void Function()>{};
+  static final _extra = <String, List<void Function()>>{};
 
   /// Android tells Flutter things: 'appsChanged', 'fileOpened'.
   static void listen(String event, void Function() f) {
     if (!on) return;
     _listeners[event] = f;
-    _ch.setMethodCallHandler((call) async => _listeners[call.method]?.call());
+    _handle();
   }
+
+  /// Like [listen], for a screen that hears it only while it is open (stop with [unlisten]).
+  static void also(String event, void Function() f) {
+    if (!on) return;
+    (_extra[event] ??= []).add(f);
+    _handle();
+  }
+
+  static void unlisten(String event, void Function() f) => _extra[event]?.remove(f);
+
+  static void _handle() => _ch.setMethodCallHandler((call) async {
+    _listeners[call.method]?.call();
+    for (final f in [...?_extra[call.method]]) {
+      f();
+    }
+  });
 
   static void onAppsChanged(void Function() f) => listen('appsChanged', f);
 
@@ -145,6 +162,14 @@ class Android {
 
   /// toggle (play/pause), stop or open, for another app's media.
   static Future<void> mediaAction(String pkg, String action) async => on ? await _ch.invokeMethod('mediaAction', {'pkg': pkg, 'action': action}) : null;
+
+  /// The installed version of another app, or null when it is not installed.
+  static Future<({int code, String name})?> packageInfo(String pkg) async {
+    if (!on) return null;
+    final m = await _ch.invokeMethod<Map>('packageInfo', pkg);
+    if (m == null) return null;
+    return (code: (m['code'] as num?)?.toInt() ?? 0, name: '${m['name'] ?? ''}');
+  }
 
   static Future<int> versionCode() async => on ? (await _ch.invokeMethod<int>('versionCode') ?? 0) : 0;
 

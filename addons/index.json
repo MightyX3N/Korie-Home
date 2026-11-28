@@ -10,7 +10,12 @@
       "uses": [
         "internet"
       ],
-      "file": "dist/openfilms.korie"
+      "file": "dist/openfilms.korie",
+      "icon": "film",
+      "colors": [
+        "#2F6FB0",
+        "#173A63"
+      ]
     },
     {
       "id": "radio",
@@ -21,7 +26,12 @@
       "uses": [
         "internet"
       ],
-      "file": "dist/radio.korie"
+      "file": "dist/radio.korie",
+      "icon": "radio",
+      "colors": [
+        "#E0533D",
+        "#9A2A1E"
+      ]
     },
     {
       "id": "zeroplay",
@@ -33,7 +43,12 @@
         "internet",
         "apps"
       ],
-      "file": "dist/zeroplay.korie"
+      "file": "dist/zeroplay.korie",
+      "icon": "game",
+      "colors": [
+        "#1F8A4C",
+        "#0E4A28"
+      ]
     }
   ]
 }

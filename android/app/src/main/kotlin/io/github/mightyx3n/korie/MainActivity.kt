@@ -149,6 +149,7 @@ class MainActivity : FlutterActivity() {
                 "deviceLocation" -> result.success(deviceLocation())
                 "media" -> background(result) { media() }
                 "versionCode" -> result.success(versionCode())
+                "packageInfo" -> result.success(packageInfo(call.arguments as String))
                 "wokeUp" -> result.success(wokeUp())
                 "webDirect" -> { webDirect = call.arguments as? Boolean ?: false; if (webDirect) findWebView(window.decorView)?.requestFocus(); result.success(true) }
                 "versionName" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName ?: "")
@@ -342,6 +343,13 @@ class MainActivity : FlutterActivity() {
     }
 
     // ------------------------------------------------------------------ updating Korie itself
+
+    /** Another app's installed version (the Korie Store's Open/Update), or null if it is not there. */
+    private fun packageInfo(pkg: String): Map<String, Any>? = try {
+        val pi = packageManager.getPackageInfo(pkg, 0)
+        val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        mapOf("code" to code, "name" to (pi.versionName ?: ""))
+    } catch (_: Exception) { null }
 
     private fun versionCode(): Long {
         val pi = packageManager.getPackageInfo(packageName, 0)

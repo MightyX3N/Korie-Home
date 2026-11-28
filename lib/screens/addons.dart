@@ -8,6 +8,7 @@ import '../android.dart';
 import '../ui/ask.dart';
 import 'home.dart' show fadeRoute;
 import 'settings.dart';
+import 'store.dart';
 
 AddonHost get _host => AddonHost.instance;
 
@@ -126,63 +127,7 @@ class _AddonsSettingsState extends State<AddonsSettings> {
             value: !a.enabled ? 'Off' : (_host.errorOf(a.id) != null ? 'Not working' : a.manifest.version),
             onTap: () => Navigator.of(context).push(fadeRoute(AddonPage(id: a.id))),
           ),
-        SRow('Get Add-ons', value: 'From the Korie list', onTap: () => Navigator.of(context).push(fadeRoute(const GetAddons()))),
-        if (Android.on) SRow('From the Download folder', onTap: () => installFromDownloads(context)),
-      ],
-    );
-  }
-}
-
-/// The add-on list from the Korie repository.
-class GetAddons extends StatefulWidget {
-  const GetAddons({super.key});
-  @override
-  State<GetAddons> createState() => _GetAddonsState();
-}
-
-class _GetAddonsState extends State<GetAddons> {
-  List<IndexEntry>? list;
-  String? error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      list = await _host.fetchIndex();
-      error = null;
-    } catch (e) {
-      error = 'Could not reach the add-on list';
-    }
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = list;
-    return SettingsPage(
-      title: 'Get Add-ons',
-      subtitle: error ?? (l == null ? 'Loading…' : 'From the Korie repository'),
-      icon: Icons.download_rounded,
-      rows: [
-        if (error != null) SRow('Try Again', chevron: false, onTap: _load),
-        for (final e in l ?? const <IndexEntry>[])
-          SRow(
-            e.name,
-            value: switch (_host.installed[e.id]) {
-              null => 'Install',
-              final a when compareVersions(e.version, a.manifest.version) > 0 => 'Update to ${e.version}',
-              _ => 'Installed',
-            },
-            chevron: false,
-            onTap: () async {
-              await installFromList(context, e);
-              if (mounted) setState(() {});
-            },
-          ),
+        SRow('Get Add-ons', value: 'In the Korie Store', onTap: () => Navigator.of(context).push(fadeRoute(const KorieStore(tab: StoreTab.addons)))),
       ],
     );
   }
