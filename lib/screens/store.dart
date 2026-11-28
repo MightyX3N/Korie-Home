@@ -229,10 +229,10 @@ class _KorieStoreState extends State<KorieStore> {
   List<Widget> _discover(TvGeo g) {
     final f = _cat.featured;
     return [
-      if (f != null) _Hero(g: g, item: StoreItem.app(f), onDetails: () => _open(StoreItem.app(f))),
+      if (f != null) _Hero(g: g, item: StoreItem.app(f), onTap: () => _open(StoreItem.app(f))),
       ..._notReached(g),
-      if (_cat.apps.isNotEmpty) _row(g, 'Apps', _appItems),
-      if (_cat.addons.isNotEmpty) _row(g, 'Add-ons', _addonItems),
+      // One row, so Up and Down never jump past a row.
+      if (_appItems.isNotEmpty || _addonItems.isNotEmpty) _row(g, 'Made for Korie', [..._appItems, ..._addonItems]),
     ];
   }
 
@@ -412,59 +412,72 @@ class _StoreTile extends StatelessWidget {
   }
 }
 
-/// Discover's top: the featured app, its button, and a way to its page.
+/// Discover's top: the featured app as one wide card, as Apple TV's App Store has it. It spans
+/// the page, so Down from any tab lands on it; OK opens the app's page, where Get is.
 class _Hero extends StatelessWidget {
-  const _Hero({required this.g, required this.item, required this.onDetails});
+  const _Hero({required this.g, required this.item, required this.onTap});
   final TvGeo g;
   final StoreItem item;
-  final VoidCallback onDetails;
+  final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
     final busy = Island.instance.updating;
-    final artW = (g.w * 0.36).clamp(g.dp(300), g.dp(520)), artH = artW * 0.62;
-    return SizedBox(
-      height: g.dp(330),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: g.side),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('FEATURED', style: tx(g.dp(14), w: FontWeight.w700, spacing: g.dp(1.2), color: const Color(0xFFC7B3FF))),
-                  SizedBox(height: g.dp(10)),
-                  Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(54), w: FontWeight.w800, spacing: -g.dp(1))),
-                  SizedBox(height: g.dp(10)),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: g.dp(560)),
-                    child: Text(item.description, maxLines: 3, overflow: TextOverflow.ellipsis, style: tx(g.dp(18), opacity: 0.8, height: 1.4)),
-                  ),
-                  SizedBox(height: g.dp(20)),
-                  Row(
+    final r = g.dp(28);
+    final artH = g.dp(200), artW = artH * 1.6;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(g.side, g.dp(10), g.side, g.dp(16)),
+      child: Focusable(
+        onTap: onTap,
+        autofocus: true,
+        builder: (context, f) => AnimatedScale(
+          scale: f ? 1.015 : 1,
+          duration: const Duration(milliseconds: 160),
+          child: Container(
+            height: g.dp(280),
+            padding: EdgeInsets.symmetric(horizontal: g.dp(36)),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E1633),
+              borderRadius: BorderRadius.circular(r),
+              boxShadow: f ? [BoxShadow(color: const Color(0x99000000), blurRadius: g.dp(30), offset: Offset(0, g.dp(14)))] : null,
+            ),
+            foregroundDecoration: f ? BoxDecoration(borderRadius: BorderRadius.circular(r), border: Border.all(color: const Color(0xE6FFFFFF), width: g.dp(2))) : null,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      TvPill(g: g, label: item.action, autofocus: true, onTap: () => item.act(context)),
-                      SizedBox(width: g.dp(14)),
-                      TvPill(g: g, label: 'Details', onTap: onDetails),
-                      SizedBox(width: g.dp(18)),
-                      Flexible(
-                        child: Text(busy ?? ['Free', if (item.kind.isNotEmpty) item.kind].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(16), opacity: 0.7)),
+                      Text('FEATURED', style: tx(g.dp(14), w: FontWeight.w700, spacing: g.dp(1.2), color: const Color(0xFFC7B3FF))),
+                      SizedBox(height: g.dp(8)),
+                      Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(48), w: FontWeight.w800, spacing: -g.dp(1))),
+                      SizedBox(height: g.dp(8)),
+                      Text(item.description, maxLines: 3, overflow: TextOverflow.ellipsis, style: tx(g.dp(17), opacity: 0.8, height: 1.4)),
+                      SizedBox(height: g.dp(16)),
+                      Row(
+                        children: [
+                          Container(
+                            padding: EdgeInsets.symmetric(horizontal: g.dp(22), vertical: g.dp(9)),
+                            decoration: BoxDecoration(color: f ? Colors.white : const Color(0x29FFFFFF), borderRadius: BorderRadius.circular(g.dp(20))),
+                            child: Text(item.action, style: tx(g.dp(17), w: FontWeight.w700, color: f ? _bg : Colors.white)),
+                          ),
+                          SizedBox(width: g.dp(16)),
+                          Flexible(child: Text(busy ?? ['Free', if (item.kind.isNotEmpty) item.kind].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(15), opacity: 0.7))),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+                SizedBox(width: g.dp(36)),
+                Container(
+                  width: artW,
+                  height: artH,
+                  decoration: BoxDecoration(gradient: item.gradient, borderRadius: BorderRadius.circular(g.dp(22))),
+                  child: Icon(tvIcon(item.icon), size: artH * 0.42, color: const Color(0xFFE9DDFF)),
+                ),
+              ],
             ),
-            SizedBox(width: g.dp(40)),
-            Container(
-              width: artW,
-              height: artH,
-              decoration: BoxDecoration(gradient: item.gradient, borderRadius: BorderRadius.circular(g.dp(28))),
-              child: Icon(tvIcon(item.icon), size: artH * 0.42, color: const Color(0xFFE9DDFF)),
-            ),
-          ],
+          ),
         ),
       ),
     );

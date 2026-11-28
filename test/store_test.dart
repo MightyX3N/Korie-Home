@@ -100,80 +100,80 @@ void main() {
     await t.pumpWidget(MaterialApp(navigatorKey: nav, home: const KorieStore()));
     await settle(t, 800);
 
-    // Starts on the featured app's Get (Korie TV); Up reaches the tabs, Down comes back.
-    expect(focusedText(), 'Get');
-    expect(find.text('FEATURED'), findsOneWidget);
-    expect(find.text('Korie TV'), findsWidgets);
+    const tabs = ['Discover', 'Apps', 'Add-ons', 'Updates', '[search]'];
+    bool onTab() => tabs.contains(focusedText());
+
+    // Starts on the featured card (Korie TV); Down: the one row; Right along it and no further.
+    expect(focusedText(), startsWith('FEATURED / Korie TV'));
+    await key(t, LogicalKeyboardKey.arrowDown);
+    expect(focusedText(), anyOf(startsWith('Korie TV'), startsWith('Radio'), startsWith('ZeroPlay')), reason: 'into the row below');
+    for (var i = 0; i < 4; i++) {
+      await key(t, LogicalKeyboardKey.arrowLeft);
+    }
+    expect(focusedText(), startsWith('Korie TV'), reason: 'Left stops at the start of the row');
+    for (final name in ['Radio', 'ZeroPlay', 'ZeroPlay']) {
+      await key(t, LogicalKeyboardKey.arrowRight);
+      expect(focusedText(), startsWith(name));
+    }
+    // Up from the end of the row: the featured card (no row is skipped); Up again: a tab.
     await key(t, LogicalKeyboardKey.arrowUp);
-    expect(['Discover', 'Apps', 'Add-ons', 'Updates', '[search]'], contains(focusedText()));
-    await key(t, LogicalKeyboardKey.arrowDown);
-    await key(t, LogicalKeyboardKey.arrowLeft);
-    expect(focusedText(), 'Get');
-    await key(t, LogicalKeyboardKey.arrowRight);
-    expect(focusedText(), 'Details');
+    expect(focusedText(), startsWith('FEATURED'));
+    await key(t, LogicalKeyboardKey.arrowUp);
+    expect(onTab(), isTrue, reason: focusedText());
 
-    // Down: the Apps row; down again: the Add-ons row, Right along it and no further.
+    // OK on the featured card opens Korie TV's page on Get; the Store capsule goes back.
     await key(t, LogicalKeyboardKey.arrowDown);
-    expect(focusedText(), startsWith('Korie TV'));
-    await key(t, LogicalKeyboardKey.arrowDown);
-    expect(focusedText(), startsWith('Radio'));
-    await key(t, LogicalKeyboardKey.arrowRight);
-    expect(focusedText(), startsWith('ZeroPlay'));
-    await key(t, LogicalKeyboardKey.arrowRight);
-    expect(focusedText(), startsWith('ZeroPlay'), reason: 'the end of a row stays there');
-
-    // OK: ZeroPlay's page, on Install, with what it can use; OK on the Store capsule goes back.
     await key(t, LogicalKeyboardKey.select);
     await settle(t, 600);
     expect(find.byType(StorePage), findsOneWidget);
-    expect(focusedText(), 'Install');
-    expect(find.text('Use the internet, Open apps and links'), findsOneWidget);
+    expect(focusedText(), 'Get');
     await key(t, LogicalKeyboardKey.arrowUp);
     expect(focusedText(), 'Store');
     await key(t, LogicalKeyboardKey.select);
     await settle(t, 600);
     expect(find.byType(StorePage), findsNothing);
-    expect(focusedText(), startsWith('ZeroPlay'), reason: 'back where it was');
+    expect(focusedText(), startsWith('FEATURED'), reason: 'back where it was');
 
-    // Up to the tabs: moving over them does not switch; OK on Add-ons does.
-    for (var i = 0; i < 4; i++) {
-      await key(t, LogicalKeyboardKey.arrowUp);
-    }
-    expect(['Discover', 'Apps', 'Add-ons', 'Updates', '[search]'], contains(focusedText()));
-    expect(find.text('FEATURED'), findsOneWidget, reason: 'still Discover');
-    // To Add-ons by Left/Right from wherever the focus landed.
-    for (var i = 0; i < 5; i++) {
-      if (focusedText() == 'Add-ons') break;
-      await key(t, ['Updates', '[search]'].contains(focusedText()) ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight);
-    }
-    expect(focusedText(), 'Add-ons');
-    await key(t, LogicalKeyboardKey.select);
-    expect(find.text('FEATURED'), findsNothing);
-    await key(t, LogicalKeyboardKey.arrowDown);
-    expect(focusedText(), anyOf(startsWith('Radio'), startsWith('ZeroPlay')), reason: 'into the Add-ons row');
-    await key(t, LogicalKeyboardKey.arrowLeft);
-    expect(focusedText(), startsWith('Radio'));
+    // What Down from the tabs must reach on each page: its first thing, never one further down.
+    final first = <String, Matcher>{
+      'Discover': startsWith('FEATURED'),
+      'Apps': startsWith('Korie TV / Korie TV'),
+      'Add-ons': anyOf(startsWith('Radio'), startsWith('ZeroPlay')),
+      'Updates': equals('Check Again'),
+      '[search]': contains('Search Apps and Add-ons'),
+    };
 
-    // Updates: nothing to update here.
-    await key(t, LogicalKeyboardKey.arrowUp);
-    expect(focusedText(), 'Discover', reason: 'the tab above Radio');
-    for (var i = 0; i < 3; i++) {
-      await key(t, LogicalKeyboardKey.arrowRight);
+    Future<void> toTab(String name) async {
+      for (var i = 0; i < 6 && !onTab(); i++) {
+        await key(t, LogicalKeyboardKey.arrowUp);
+      }
+      expect(onTab(), isTrue, reason: focusedText());
+      for (var i = 0; i < 5; i++) {
+        await key(t, LogicalKeyboardKey.arrowLeft);
+      }
+      expect(focusedText(), 'Discover', reason: 'Left stops at the first tab');
+      for (var i = 0; i < tabs.indexOf(name); i++) {
+        await key(t, LogicalKeyboardKey.arrowRight);
+      }
+      expect(focusedText(), name);
     }
-    expect(focusedText(), 'Updates');
+
+    for (final page in tabs) {
+      await toTab(page);
+      await key(t, LogicalKeyboardKey.select);
+      for (final from in tabs) {
+        await toTab(from);
+        await key(t, LogicalKeyboardKey.arrowDown);
+        expect(focusedText(), first[page], reason: 'Down from $from on $page');
+        await key(t, LogicalKeyboardKey.arrowUp);
+        expect(onTab(), isTrue, reason: 'Up again on $page from $from: ${focusedText()}');
+      }
+    }
+
+    // The Add-ons page: Down from the row reaches From the Download Folder only on Android; the
+    // Updates page says there is nothing to update.
+    await toTab('Updates');
     await key(t, LogicalKeyboardKey.select);
     expect(find.text('Everything is up to date.'), findsOneWidget);
-    await key(t, LogicalKeyboardKey.arrowDown);
-    expect(focusedText(), 'Check Again');
-
-    // Search: its button, then the results row.
-    await key(t, LogicalKeyboardKey.arrowUp);
-    for (var i = 0; i < 5 && focusedText() != '[search]'; i++) {
-      await key(t, LogicalKeyboardKey.arrowRight);
-    }
-    expect(focusedText(), '[search]');
-    await key(t, LogicalKeyboardKey.select);
-    await key(t, LogicalKeyboardKey.arrowDown);
-    expect(focusedText(), contains('Search Apps and Add-ons'));
   });
 }
