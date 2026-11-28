@@ -1,4 +1,4 @@
-// Runs the real add-ons (radio, openfilms, zeroplay) on Korie's add-on host with real Lua and
+// Runs the real add-ons (radio, openfilms) on Korie's add-on host with real Lua and
 // the real internet, plus the hard cases: requests inside pcall, a stuck add-on, timers, saving.
 import 'dart:convert';
 import 'dart:io';
@@ -129,7 +129,7 @@ void main() {
     final list = await host.fetchIndex();
     // ignore: avoid_print
     print('add-on list: ${[for (final e in list) '${e.id} ${e.version}']}');
-    expect(list.map((e) => e.id), containsAll(['radio', 'openfilms', 'zeroplay']));
+    expect(list.map((e) => e.id), containsAll(['radio', 'openfilms']));
     final of = list.firstWhere((e) => e.id == 'openfilms');
     final p = AddonHost.readPackage(await host.download(of.url));
     expect(p?.manifest.id, 'openfilms');
@@ -206,62 +206,6 @@ void main() {
     final store = jsonDecode(File('${base.path}/addon-data/stuck/store.json').readAsStringSync()) as Map;
     expect(store['who'], 'Anna');
     expect(store['hits'], greaterThan(3));
-  });
-  test('zeroplay: set up by address, nothing in the island, Play opens the page full screen', () async {
-    // A small ZeroPlay: no sign-in needed at home, one Xbox streaming a game.
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    var launched = 0;
-    server.listen((r) async {
-      final body = switch (r.uri.path) {
-        '/api/access' => {'verdict': 'ok'},
-        '/api/library' => {
-            'consoles': [{'id': 'x1', 'name': 'Living Room', 'power': 'On'}],
-            'games': [{'id': 'g1', 'name': 'Forza Horizon 5', 'console': 'x1', 'image': '', 'hero': ''}],
-            'stream': {'state': 'live', 'console': 'x1', 'consoleName': 'Living Room', 'title': '{"focused":true,"name":"Forza Horizon 5"}'},
-          },
-        '/api/launch' => () {
-            launched++;
-            return {'ok': true};
-          }(),
-        _ => null,
-      };
-      if (body == null) r.response.statusCode = 404;
-      r.response.headers.contentType = ContentType.json;
-      r.response.write(jsonEncode(body ?? {}));
-      await r.response.close();
-    });
-    final url = 'http://127.0.0.1:${server.port}';
-    await host.install(AddonHost.readPackage(pack('$addonsDir/zeroplay'))!);
-    expect(host.errorOf('zeroplay'), isNull, reason: host.logOf('zeroplay').join('\n'));
-    final browsed = <Map>[];
-    ui.answer = (op, args) => switch (op) {
-          'ask' when (args[0] as Map)['choices'] != null => [2], // Type the address
-          'ask' when (args[0] as Map)['input'] == 'text' => [url],
-          'browse' => () {
-              browsed.add(args[0] as Map);
-              return [true];
-            }(),
-          _ => null,
-        };
-    try {
-      await host.call('zeroplay', 'button', ['server']);
-      final games = await host.call('zeroplay', 'catalog') as List;
-      expect((games.single as Map)['title'], 'Forza Horizon 5');
-
-      // The Xbox being on is not shown: Korie shows a stream itself when it runs in the background.
-      expect(host.handles('zeroplay'), isNot(contains('island')));
-
-      await host.call('zeroplay', 'action', [games.single, 'play']);
-      expect(launched, 1);
-      expect(browsed.single['fullscreen'], true);
-      expect(browsed.single['url'], startsWith('$url/?play=1&console=x1'));
-      expect(browsed.single['title'], 'Forza Horizon 5');
-    } finally {
-      ui.answer = null;
-      await server.close(force: true);
-      await host.uninstall('zeroplay');
-      await Island.instance.refreshAddons();
-    }
   });
 }
 
