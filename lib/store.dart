@@ -42,6 +42,7 @@ class Store extends ChangeNotifier {
   static const folderId = 'korie.folder';
   static const tvId = 'korie.tv';
   static const browserId = 'korie.browser';
+  static const storeId = 'korie.store';
 
   static Future<Store> open() async {
     final s = Store._(await SharedPreferences.getInstance());
@@ -251,14 +252,14 @@ class Store extends ChangeNotifier {
     final ids = apps.map((a) => a.id).toSet();
     final saved = (_p.getStringList(_k('order')) ?? const []).where(ids.contains).toList();
     final rest = apps.where((a) => !saved.contains(a.id)).toList()..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
-    // Korie TV starts as the first app in the dock; the user can move it anywhere after that.
-    final tv = rest.any((a) => a.id == tvId) && !_p.containsKey(_k('order.tv')) ? [tvId] : const <String>[];
+    // The Store starts as the first app in the dock; the user can move it anywhere after that.
+    final tv = rest.any((a) => a.id == storeId) && !_p.containsKey(_k('order.store')) ? [storeId] : const <String>[];
     return [...tv, ...saved, ...rest.map((a) => a.id).where((id) => !tv.contains(id))];
   }
 
   void saveOrder(List<String> ids) {
     _p.setStringList(_k('order'), ids);
-    if (ids.contains(tvId)) _p.setBool(_k('order.tv'), true);
+    if (ids.contains(storeId)) _p.setBool(_k('order.store'), true);
     notifyListeners();
   }
 

@@ -225,7 +225,7 @@ class Island extends ChangeNotifier {
   }
 
   /// KORIE_UPDATE_URL is only for testing against a local server.
-  static const updateUrl = String.fromEnvironment('KORIE_UPDATE_URL', defaultValue: 'https://raw.githubusercontent.com/MightyX3N/Korie/main/update.json');
+  static const updateUrl = String.fromEnvironment('KORIE_UPDATE_URL', defaultValue: 'https://raw.githubusercontent.com/MightyX3N/Korie-Home/main/update.json');
 
   /// What can be updated, as the last check found it: a newer Korie and installed add-ons.
   ({String version, String apk})? newApp;
@@ -319,35 +319,57 @@ class Island extends ChangeNotifier {
         } catch (_) {}
       }
       final app = newApp;
-      if (app != null) {
-        Future<String> install() async {
-          _status('Downloading Korie ${app.version}');
-          final ticker = Timer.periodic(const Duration(milliseconds: 700), (_) async {
-            final p = await Android.installProgress();
-            if (updating != null && updating!.startsWith('Downloading')) {
-              _status(p >= 100 ? 'Installing Korie ${app.version}' : (p >= 0 ? 'Downloading Korie ${app.version} · $p%' : 'Downloading Korie ${app.version}'));
-            }
-          });
-          try {
-            return await Android.installApk(app.apk);
-          } finally {
-            ticker.cancel();
-          }
-        }
-
-        var r = await install();
-        if (r == 'allow') {
-          // Android's screen to allow it is open; carry on when the viewer comes back.
-          _status('Allow Korie to install apps');
-          await Android.untilBack();
-          r = await install();
-        }
-        if (r != 'ok') _say?.call(r == 'allow' ? 'Allow Korie to install apps, then choose Update ready again' : 'The update could not be installed: $r');
-      }
+      if (app != null) await _install('Korie', app.version, app.apk);
     } finally {
       updating = null;
     }
     await checkUpdates();
+  }
+
+  /// The app being installed, for what Android answers later (Play Protect, no space…).
+  String _installing = 'Korie';
+
+  /// Downloads an APK and hands it to Android's installer, showing how far it is in the island;
+  /// first asks to allow Korie to install apps when that is needed. True when Android has it.
+  Future<bool> _install(String name, String version, String apk) async {
+    _installing = name;
+    Future<String> run() async {
+      _status('Downloading $name $version');
+      final ticker = Timer.periodic(const Duration(milliseconds: 700), (_) async {
+        final p = await Android.installProgress();
+        if (updating != null && updating!.startsWith('Downloading')) {
+          _status(p >= 100 ? 'Installing $name $version' : (p >= 0 ? 'Downloading $name $version · $p%' : 'Downloading $name $version'));
+        }
+      });
+      try {
+        return await Android.installApk(apk);
+      } finally {
+        ticker.cancel();
+      }
+    }
+
+    var r = await run();
+    if (r == 'allow') {
+      // Android's screen to allow it is open; carry on when the viewer comes back.
+      _status('Allow Korie to install apps');
+      await Android.untilBack();
+      r = await run();
+    }
+    if (r != 'ok') _say?.call(r == 'allow' ? 'Allow Korie to install apps, then try again' : '$name could not be installed: $r');
+    return r == 'ok';
+  }
+
+  /// Installs or updates another app (the Korie Store's Get and Update). One at a time.
+  Future<bool> installApp(String name, String version, String apk) async {
+    if (updating != null) {
+      _say?.call('Wait until ${_installing == 'Korie' ? 'the update' : _installing} has finished');
+      return false;
+    }
+    try {
+      return await _install(name, version, apk);
+    } finally {
+      _status(null);
+    }
   }
 
   void Function(String)? _say;
@@ -360,19 +382,22 @@ class Island extends ChangeNotifier {
   Future<void> _installFailed() async {
     final f = await Android.installFailure();
     if (f == null) return;
-    _say?.call(installFailureText(f['status'] as int? ?? 1, '${f['message'] ?? ''}'));
+    _say?.call(installFailureText(f['status'] as int? ?? 1, '${f['message'] ?? ''}', _installing));
   }
 
   /// What to tell the person, by Android's installer status.
-  static String installFailureText(int status, String message) => switch (status) {
-    // STATUS_FAILURE_BLOCKED: Play Protect (or a device policy) stopped it.
-    2 =>
-      "Play Protect stopped Korie's update. In the Play Store, open Play Protect's settings and turn off scanning apps, choose Update ready in Korie again, then turn scanning back on.",
-    3 => 'The update was cancelled', // STATUS_FAILURE_ABORTED
-    6 => 'Not enough space for the update', // STATUS_FAILURE_STORAGE
-    4 => 'The update download was broken; it will be tried again', // STATUS_FAILURE_INVALID
-    _ => 'The update could not be installed${message.isEmpty ? '' : ': $message'}',
-  };
+  static String installFailureText(int status, String message, [String name = 'Korie']) {
+    final what = name == 'Korie' ? "Korie's update" : name;
+    return switch (status) {
+      // STATUS_FAILURE_BLOCKED: Play Protect (or a device policy) stopped it.
+      2 =>
+        "Play Protect stopped $what. In the Play Store, open Play Protect's settings and turn off scanning apps, try again in Korie, then turn scanning back on.",
+      3 => 'Installing $name was cancelled', // STATUS_FAILURE_ABORTED
+      6 => 'Not enough space for $name', // STATUS_FAILURE_STORAGE
+      4 => 'The download of $name was broken; try again', // STATUS_FAILURE_INVALID
+      _ => '$name could not be installed${message.isEmpty ? '' : ': $message'}',
+    };
+  }
 
   /// Set by the app: shows the install question for an update that asks for more.
   void Function(AddonPackage)? _askUpdate;

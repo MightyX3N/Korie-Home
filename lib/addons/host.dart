@@ -51,7 +51,8 @@ class AddonHost extends ChangeNotifier {
   AddonHost._();
   static final instance = AddonHost._();
 
-  static const indexUrl = 'https://raw.githubusercontent.com/MightyX3N/Korie/main/addons/index.json';
+  /// KORIE_ADDONS_URL is only for testing against a local server.
+  static const indexUrl = String.fromEnvironment('KORIE_ADDONS_URL', defaultValue: 'https://raw.githubusercontent.com/MightyX3N/Korie-Home/main/addons/index.json');
 
   /// How long an answer may take, not counting time the viewer spends on the add-on's questions.
   static Duration limitFor(String event) => switch (event) {
@@ -276,8 +277,10 @@ class AddonHost extends ChangeNotifier {
   }
 
   /// The add-on list from the Korie repository.
-  Future<List<IndexEntry>> fetchIndex({String url = indexUrl}) async {
-    final text = utf8.decode(await download(url));
+  Future<List<IndexEntry>> fetchIndex({String url = indexUrl}) async => parseIndex(utf8.decode(await download(url)), url);
+
+  /// The add-on list's entries; [url] is where it came from (its files are beside it).
+  static List<IndexEntry> parseIndex(String text, String url) {
     final j = jsonDecode(text) as Map;
     final base = url.substring(0, url.lastIndexOf('/') + 1);
     return [
@@ -291,6 +294,8 @@ class AddonHost extends ChangeNotifier {
             description: '${e['description'] ?? ''}',
             uses: [for (final u in (e['uses'] as List? ?? const [])) '$u'],
             url: Uri.parse(base).resolve(e['file'] as String).toString(),
+            icon: '${e['icon'] ?? ''}',
+            colors: [for (final c in (e['colors'] as List? ?? const [])) if (c is String) int.tryParse(c.replaceFirst('#', 'FF'), radix: 16) ?? 0],
           ),
     ];
   }
@@ -506,9 +511,15 @@ class IndexEntry {
     required this.description,
     required this.uses,
     required this.url,
+    this.icon = '',
+    this.colors = const [],
   });
   final String id, name, version, author, description, url;
   final List<String> uses;
+
+  /// The Korie Store's look for it: an icon name (as tiles use) and one or two colours.
+  final String icon;
+  final List<int> colors;
 }
 
 /// A .korie file, read but not installed yet: what the install question shows.

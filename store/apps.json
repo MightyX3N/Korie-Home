@@ -1,0 +1,17 @@
+{
+  "name": "Korie Store",
+  "apps": [
+    {
+      "id": "io.github.mightyx3n.korietv",
+      "name": "Korie TV",
+      "kind": "Movies & TV",
+      "author": "Korie",
+      "description": "Your Jellyfin films and series. What you are watching shows in Continue Watching on Korie's home screen. Based on Jellyfin for Android TV.",
+      "licence": "GPL-2.0",
+      "icon": "tv",
+      "colors": ["#3D2277", "#21123F"],
+      "update": "https://raw.githubusercontent.com/MightyX3N/Korie-TV/main/update.json",
+      "featured": true
+    }
+  ]
+}

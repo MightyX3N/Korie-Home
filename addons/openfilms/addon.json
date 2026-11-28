@@ -6,5 +6,10 @@
   "description": "Two free films from the Blender Foundation (CC BY), streamed from download.blender.org and played in Korie's own player, with Resume. Also the smallest example of a Korie add-on.",
   "uses": [
     "internet"
+  ],
+  "icon": "film",
+  "colors": [
+    "#2F6FB0",
+    "#173A63"
   ]
 }

@@ -18,6 +18,7 @@ import '../browser/background.dart';
 import '../browser/browser.dart';
 import '../tv/library.dart';
 import '../tv/tv.dart';
+import 'store.dart';
 import '../tv/widgets.dart' show tvIcon;
 import '../ui/common.dart';
 import '../ui/menu.dart';
@@ -185,6 +186,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
       final lib = TvLibrary(AddonHost.instance);
       final tiles = await lib.tiles();
       final extra = <App>[
+        App(id: Store.storeId, label: 'Store', system: true),
         App(id: Store.browserId, label: 'Browser', system: true),
       ];
       for (final t in tiles) {
@@ -214,7 +216,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   }
 
   /// Korie's own cards among the apps: no App Info or Uninstall for these.
-  static bool isOwn(String id) => id == Store.settingsId || id == Store.folderId || id == Store.tvId || id == Store.browserId || id.startsWith('addon:');
+  static bool isOwn(String id) => id == Store.settingsId || id == Store.folderId || id == Store.tvId || id == Store.browserId || id == Store.storeId || id.startsWith('addon:');
 
   Future<void> _loadShelf() async {
     final cache = HomeCache.instance;
@@ -323,6 +325,9 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     if (id == Store.folderId) {
       return const CardLook(label: 'More Apps', icon: Icons.apps_rounded, colors: [Color(0xFF6B70F0), Color(0xFF4A4FD0)]);
     }
+    if (id == Store.storeId) {
+      return const CardLook(label: 'Store', icon: Icons.storefront_rounded, colors: [Color(0xFF8B5CF6), Color(0xFF4C1D95)], caption: 'Store');
+    }
     if (id == Store.browserId) {
       return const CardLook(label: 'Browser', icon: Icons.explore_outlined, colors: [Color(0xFF4C8DF6), Color(0xFF1D4ED8)], caption: 'Browser');
     }
@@ -368,6 +373,8 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
       Navigator.of(context).push(_fade(KorieTv(store: store)));
     } else if (id == Store.browserId) {
       Navigator.of(context).push(_fade(KorieBrowser(store: store)));
+    } else if (id == Store.storeId) {
+      Navigator.of(context).push(_fade(const KorieStore()));
     } else if (id.startsWith('addon:')) {
       final t = _tiles.where((t) => t.appId == id).firstOrNull;
       if (t == null) return;
