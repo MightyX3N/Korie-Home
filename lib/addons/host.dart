@@ -70,8 +70,9 @@ class AddonHost extends ChangeNotifier {
   late Directory root, dataRoot;
   final installed = <String, InstalledAddon>{};
 
-  /// Add-ons that were Korie's and are gone: removed from the TV when Korie starts.
-  static const retired = {'jellyfin'};
+  /// Add-ons that were Korie's and are gone: removed from the TV when Korie starts. Jellyfin
+  /// is the Korie TV app now; ZeroPlay becomes its own app.
+  static const retired = {'jellyfin', 'zeroplay'};
   final _running = <String, _Running>{};
   var _nextCall = 1;
   Timer? _watchdog, _catalogTimer;
@@ -86,7 +87,7 @@ class AddonHost extends ChangeNotifier {
     dataRoot = Directory('${base.path}/addon-data')..createSync(recursive: true);
     final state = _readJson(File('${root.path}/state.json'));
     installed.clear();
-    // Add-ons Korie no longer offers are removed with their data: Jellyfin moved to the Korie TV app.
+    // Add-ons Korie no longer offers are removed with their data (see [retired]).
     for (final id in retired) {
       final d = Directory('${root.path}/$id'), data = Directory('${dataRoot.path}/$id');
       if (d.existsSync()) d.deleteSync(recursive: true);

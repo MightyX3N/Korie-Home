@@ -256,7 +256,7 @@ String _minutes(int m) => m <= 0 ? 'Never' : (m >= 60 ? '${m ~/ 60} hour' : '$m 
 
 String _backgroundSummary(Store s) => 'At most ${s.backgroundMax} · ${s.backgroundClose <= 0 ? 'kept' : 'closed after ${_minutes(s.backgroundClose)}'}';
 
-/// Pages left running with the remote's Home button (a ZeroPlay stream, say): how long they are
+/// Pages left running with the remote's Home button (a game stream, say): how long they are
 /// kept unused, and how many at most. OK goes to the next choice.
 class _Background extends StatefulWidget {
   const _Background({required this.store});
