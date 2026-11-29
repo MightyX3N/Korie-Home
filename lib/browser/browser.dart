@@ -7,12 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../android.dart';
 import '../store.dart';
 import '../tv/widgets.dart';
 import '../ui/ask.dart';
 import '../ui/common.dart';
-import 'background.dart';
 import 'web_view.dart';
 
 /// What was typed in the address box: an address (https:// added when missing) or a search.
@@ -562,10 +560,12 @@ class _KorieBrowserState extends State<KorieBrowser> {
 
   Widget _thumb(TvGeo g, BrowserTab t, double w, bool f) {
     final h = w * 0.5625;
-    return AnimatedScale(
+    return Lift(
       scale: f ? 1.06 : 1,
       duration: const Duration(milliseconds: 160),
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
         width: w,
         height: h,
         clipBehavior: Clip.antiAlias,
@@ -618,10 +618,12 @@ class _KorieBrowserState extends State<KorieBrowser> {
         width: g.dp(120),
         child: Column(
           children: [
-            AnimatedScale(
+            Lift(
               scale: foc ? 1.08 : 1,
               duration: const Duration(milliseconds: 160),
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
                 width: g.dp(120),
                 height: g.dp(120),
                 alignment: Alignment.center,
@@ -766,66 +768,4 @@ class _Arrow extends CustomPainter {
 
   @override
   bool shouldRepaint(_Arrow old) => false;
-}
-
-/// An add-on's page full screen: just the page. Every key and a controller go to the page itself
-/// (a game stream plays with them); only Back on the remote leaves.
-class FullPage extends StatefulWidget {
-  const FullPage({super.key, required this.url, this.title = '', this.resume});
-  final String url, title;
-
-  /// A page in the background (its key) shown again as it is.
-  final String? resume;
-
-  /// Opens a page full screen, or one from the background again.
-  static void open(NavigatorState nav, {required String url, String title = '', String? resume}) =>
-      nav.push(PageRouteBuilder(pageBuilder: (_, _, _) => FullPage(url: url, title: title, resume: resume), transitionDuration: Duration.zero));
-  @override
-  State<FullPage> createState() => _FullPageState();
-}
-
-class _FullPageState extends State<FullPage> {
-  final web = WebPage();
-  late final String key = widget.resume ?? 'page${DateTime.now().microsecondsSinceEpoch}';
-  bool _keep = false;
-
-  /// The remote's Home button: the page keeps running in the background (see [BackgroundPages]).
-  void _keepRunning() {
-    _keep = true;
-    web.park(key);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    BackgroundPages.instance.keepOnHome = _keepRunning;
-    web.onCrashed = (reloaded) => pageCrashed(context, reloaded);
-    // The page is shown by Android itself over Korie (see KorieWebView.kt); once it is there it
-    // gets every key and the controller (see MainActivity), and Back still comes to Korie.
-    () async {
-      await web.openFull(
-        widget.url,
-        resume: widget.resume,
-        hint: '${widget.title.isEmpty ? '' : '${widget.title}  ·  '}Back closes it  ·  Home keeps it running',
-      );
-      await Android.webDirect(true);
-    }();
-  }
-
-  @override
-  void dispose() {
-    Android.webDirect(false);
-    final bg = BackgroundPages.instance;
-    if (bg.keepOnHome == _keepRunning) bg.keepOnHome = null;
-    if (_keep) {
-      bg.add(BackgroundPage(key: key, url: web.url.isEmpty ? widget.url : web.url, title: widget.title.isEmpty ? hostOf(widget.url) : widget.title, page: web.title));
-    }
-    web.closeFull();
-    web.dispose();
-    super.dispose();
-  }
-
-  // Under the page: black, never seen while the page is up.
-  @override
-  Widget build(BuildContext context) => const ColoredBox(color: Colors.black);
 }

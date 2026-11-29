@@ -5,8 +5,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'addons/host.dart';
-import 'addons/manifest.dart';
+import 'net.dart';
 import 'android.dart';
 
 /// One thing the top-right island can show.
@@ -40,15 +39,14 @@ class IslandItem {
   final int rank;
 }
 
-/// The top-right "island": what plays in other apps (notification access), what add-ons put
-/// there (korie.on("island") / korie.update("island")), Korie's own player, and updates.
+/// The top-right "island": what plays in other apps (notification access), Korie's own player
+/// (Radio), and updates.
 class Island extends ChangeNotifier {
   Island._();
   static final instance = Island._();
 
   final _sources = <String, List<IslandItem>>{};
   Timer? _poll;
-  StreamSubscription? _addonUpdates;
   bool _started = false;
 
   /// Everything there is to show, the most important first.
@@ -87,10 +85,6 @@ class Island extends ChangeNotifier {
     if (_started) return;
     _started = true;
     Android.listen('mediaChanged', refreshMedia);
-    _addonUpdates = AddonHost.instance.updates.stream.listen((u) {
-      if (u.what == 'island') refreshAddons();
-    });
-    AddonHost.instance.addListener(_addonsChanged);
     refreshAll();
     // Media sessions announce themselves; this catches access given later and missed changes.
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => refreshAll());
@@ -119,21 +113,6 @@ class Island extends ChangeNotifier {
       if (a is Map && ((a['code'] as num?)?.toInt() ?? 0) > await Android.versionCode()) {
         newApp = (version: '${a['version']}', apk: '${a['apk']}');
       }
-      final host = AddonHost.instance;
-      newAddons = [
-        for (final e in (j['addons'] as List? ?? const []))
-          if (e is Map)
-            if (host.installed[e['id']] case final inst? when compareVersions('${e['version']}', inst.manifest.version) > 0)
-              IndexEntry(
-                id: '${e['id']}',
-                name: '${e['name']}',
-                version: '${e['version']}',
-                author: '${e['author'] ?? ''}',
-                description: '${e['description'] ?? ''}',
-                uses: [for (final u in (e['uses'] as List? ?? const [])) '$u'],
-                url: '${e['url']}',
-              ),
-      ];
       if (hasUpdate) _showUpdate();
     } catch (_) {}
   }
@@ -145,26 +124,13 @@ class Island extends ChangeNotifier {
         _foundKey,
         jsonEncode({
           if (app != null) 'app': {'version': app.version, 'apk': app.apk, 'code': code},
-          'addons': [
-            for (final e in newAddons)
-              {'id': e.id, 'name': e.name, 'version': e.version, 'author': e.author, 'description': e.description, 'uses': e.uses, 'url': e.url},
-          ],
         }),
       );
     } catch (_) {}
   }
 
-  var _lastHandles = '';
-  void _addonsChanged() {
-    final h = AddonHost.instance.handlersOf('island').map((a) => a.id).join(',');
-    if (h != _lastHandles) {
-      _lastHandles = h;
-      refreshAddons();
-    }
-  }
-
   Future<void> refreshAll() async {
-    await Future.wait([refreshMedia(), refreshAddons()]);
+    await refreshMedia();
   }
 
   Future<void> refreshMedia() async {
@@ -197,40 +163,12 @@ class Island extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Add-ons answer "island" with {title, sub, image, playing} or nothing. OK on it calls
-  /// "island.ok", holding OK "island.hold", the play/pause "island.toggle".
-  Future<void> refreshAddons() async {
-    final host = AddonHost.instance;
-    final answers = await host.callAll('island');
-    _sources['addons'] = [
-      for (final e in answers.entries)
-        if (e.value is Map && (e.value as Map)['title'] != null)
-          () {
-            final m = (e.value as Map).cast<String, Object?>();
-            final handles = host.handles(e.key);
-            return IslandItem(
-              key: 'addon:${e.key}',
-              title: '${m['title']}',
-              sub: '${m['sub'] ?? host.installed[e.key]?.manifest.name ?? ''}',
-              image: m['image'] as String?,
-              playing: m['playing'] is bool ? m['playing'] as bool : null,
-              rank: m['playing'] == true ? 25 : 10,
-              onOk: handles.contains('island.ok') ? () async => host.call(e.key, 'island.ok') : null,
-              onHold: handles.contains('island.hold') ? () async => host.call(e.key, 'island.hold') : null,
-              onToggle: handles.contains('island.toggle') ? () async => host.call(e.key, 'island.toggle') : null,
-            );
-          }(),
-    ];
-    notifyListeners();
-  }
-
   /// KORIE_UPDATE_URL is only for testing against a local server.
   static const updateUrl = String.fromEnvironment('KORIE_UPDATE_URL', defaultValue: 'https://raw.githubusercontent.com/MightyX3N/Korie-Home/main/update.json');
 
-  /// What can be updated, as the last check found it: a newer Korie and installed add-ons.
+  /// A newer Korie, as the last check found it.
   ({String version, String apk})? newApp;
-  List<IndexEntry> newAddons = const [];
-  bool get hasUpdate => newApp != null || newAddons.isNotEmpty;
+  bool get hasUpdate => newApp != null;
 
   /// While updating: what is happening ("Downloading Korie 2.3 · 34%"), else null.
   String? updating;
@@ -239,31 +177,21 @@ class Island extends ChangeNotifier {
   DateTime? checkedAt;
   bool checkFailed = false;
 
-  /// A newer Korie (update.json in the repository) and newer versions of installed add-ons.
+  /// A newer Korie (update.json in the repository).
   Future<void> checkUpdates() async {
     if (updating != null) return;
-    final host = AddonHost.instance;
     // What could not be reached keeps what was found before (a found update never vanishes
     // because the network was not up yet).
-    var appReached = true, indexReached = true;
+    var appReached = true;
     var code = 0;
     try {
-      final j = jsonDecode(utf8.decode(await host.download(updateUrl))) as Map;
+      final j = jsonDecode(utf8.decode(await download(updateUrl))) as Map;
       code = (j['code'] as num?)?.toInt() ?? 0;
       newApp = code > await Android.versionCode() && j['apk'] is String ? (version: '${j['version']}', apk: j['apk'] as String) : null;
     } catch (_) {
       appReached = false;
     }
-    try {
-      final index = await host.fetchIndex();
-      newAddons = [
-        for (final e in index)
-          if (host.installed[e.id] case final a? when compareVersions(e.version, a.manifest.version) > 0) e,
-      ];
-    } catch (_) {
-      indexReached = false;
-    }
-    final failed = !appReached || !indexReached;
+    final failed = !appReached;
     checkedAt = DateTime.now();
     checkFailed = failed;
     // Just after the TV wakes the network may not be up yet: try again a few times.
@@ -274,7 +202,7 @@ class Island extends ChangeNotifier {
       _retries = 0;
     }
     if (appReached) _saveFound(code);
-    debugPrint('korie: update check: app ${appReached ? (newApp?.version ?? 'none') : 'not reached'}, add-ons ${newAddons.length}${failed ? ' (not all reached)' : ''}');
+    debugPrint('korie: update check: ${appReached ? (newApp?.version ?? 'up to date') : 'not reached'}');
     _showUpdate();
   }
 
@@ -285,7 +213,7 @@ class Island extends ChangeNotifier {
         IslandItem(
           key: 'updates',
           title: updating == null ? 'Update ready' : 'Updating',
-          sub: updating ?? [if (app != null) 'Korie ${app.version}', for (final e in newAddons) '${e.name} add-on ${e.version}'].join(' · '),
+          sub: updating ?? (app != null ? 'Korie ${app.version}' : ''),
           icon: Icons.arrow_upward_rounded,
           rank: 40,
           onOk: installUpdates,
@@ -299,25 +227,11 @@ class Island extends ChangeNotifier {
     _showUpdate();
   }
 
-  /// Installs what [checkUpdates] found: the add-ons first, then Korie itself (which closes Korie).
+  /// Installs the Korie that [checkUpdates] found (Android closes Korie while it installs).
   /// The island shows how far it is, so a slow download does not look like nothing happening.
   Future<void> installUpdates() async {
     if (updating != null) return;
-    final host = AddonHost.instance;
     try {
-      for (final e in newAddons) {
-        final a = host.installed[e.id];
-        _status('${e.name} add-on ${e.version}');
-        try {
-          final p = AddonHost.readPackage(await host.download(e.url));
-          // New permissions need the install question; the same ones update quietly.
-          if (p != null && a != null && p.manifest.uses.toSet().difference(a.manifest.uses.toSet()).isEmpty) {
-            await host.install(p);
-          } else if (p != null) {
-            _askUpdate?.call(p);
-          }
-        } catch (_) {}
-      }
       final app = newApp;
       if (app != null) await _install('Korie', app.version, app.apk);
     } finally {
@@ -399,14 +313,9 @@ class Island extends ChangeNotifier {
     };
   }
 
-  /// Set by the app: shows the install question for an update that asks for more.
-  void Function(AddonPackage)? _askUpdate;
-  set askUpdate(void Function(AddonPackage) f) => _askUpdate = f;
-
   @override
   void dispose() {
     _poll?.cancel();
-    _addonUpdates?.cancel();
     super.dispose();
   }
 }

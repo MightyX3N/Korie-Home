@@ -2,55 +2,46 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../addons/host.dart';
-import '../addons/manifest.dart';
 import '../android.dart';
 import '../island.dart';
 import '../store/catalog.dart';
 import '../tv/widgets.dart';
 import '../ui/ask.dart';
 import '../ui/common.dart';
-import 'addons.dart';
 import 'home.dart' show fadeRoute;
 
 /// The Korie Store's tabs, along the top as in Apple TV's App Store.
-enum StoreTab { discover, apps, addons, updates, search }
+enum StoreTab { discover, apps, updates, search }
 
 const _bg = Color(0xFF120D1F);
-const _tabNames = {StoreTab.discover: 'Discover', StoreTab.apps: 'Apps', StoreTab.addons: 'Add-ons', StoreTab.updates: 'Updates'};
+const _tabNames = {StoreTab.discover: 'Discover', StoreTab.apps: 'Apps', StoreTab.updates: 'Updates'};
 
 StoreCatalog get _cat => StoreCatalog.instance;
-AddonHost get _host => AddonHost.instance;
 
-/// One thing in the store, an app or an add-on, as tiles and its page show it.
+/// One app in the store, as tiles and its page show it.
 class StoreItem {
-  StoreItem.app(StoreApp this.app) : addon = null;
-  StoreItem.addon(IndexEntry this.addon) : app = null;
-  final StoreApp? app;
-  final IndexEntry? addon;
+  StoreItem.app(this.app);
+  final StoreApp app;
 
-  bool get isAddon => addon != null;
-  String get id => app?.id ?? addon!.id;
-  String get name => app?.name ?? addon!.name;
-  String get kind => app?.kind ?? 'Add-on';
-  String get author => app?.author ?? addon!.author;
-  String get description => app?.description ?? addon!.description;
-  String get version => app?.version ?? addon!.version;
-  String get icon => app?.icon ?? addon!.icon;
-  List<int> get colors => app?.colors ?? addon!.colors;
-
-  InstalledAddon? get _installedAddon => addon == null ? null : _host.installed[addon!.id];
+  String get id => app.id;
+  String get name => app.name;
+  String get kind => app.kind;
+  String get author => app.author;
+  String get description => app.description;
+  String get version => app.version;
+  String get icon => app.icon;
+  List<int> get colors => app.colors;
 
   /// The installed version, or '' when it is not installed.
-  String get installed => app != null ? (app!.installed?.name ?? '') : (_installedAddon?.manifest.version ?? '');
+  String get installed => app.installed?.name ?? '';
 
-  bool get hasUpdate => app != null ? app!.hasUpdate : (_installedAddon != null && compareVersions(addon!.version, _installedAddon!.manifest.version) > 0);
+  bool get hasUpdate => app.hasUpdate;
 
   /// Under its tile: whether it is there, or what kind it is.
   String get status => hasUpdate ? 'Update' : (installed.isNotEmpty ? 'Installed' : kind);
 
-  /// The main button: Get, Update or Open (an add-on: Install, Update or Settings).
-  String get action => hasUpdate ? 'Update' : (installed.isNotEmpty ? (isAddon ? 'Settings' : 'Open') : (isAddon ? 'Install' : 'Get'));
+  /// The main button: Get, Update or Open.
+  String get action => hasUpdate ? 'Update' : (installed.isNotEmpty ? 'Open' : 'Get');
 
   Gradient get gradient {
     final c = colors;
@@ -63,30 +54,17 @@ class StoreItem {
     return name.toLowerCase().contains(s) || kind.toLowerCase().contains(s) || description.toLowerCase().contains(s);
   }
 
-  /// Does the main button's job. Apps go through Android's installer; add-ons ask first (what
-  /// they may use), as everywhere else in Korie.
+  /// Does the main button's job through Android's installer, or opens the app.
   Future<void> act(BuildContext context) async {
-    final a = app;
-    if (a != null) {
-      if (action == 'Open') return Android.launch(a.id);
-      await Island.instance.installApp(a.name, a.version, a.apk);
-      await _cat.refreshInstalled();
-      return;
-    }
-    final e = addon!;
-    if (action == 'Settings') {
-      await Navigator.of(context).push(fadeRoute(AddonPage(id: e.id)));
-    } else {
-      await installFromList(context, e);
-    }
-    _cat.refreshInstalled();
+    if (action == 'Open') return Android.launch(app.id);
+    await Island.instance.installApp(app.name, app.version, app.apk);
+    await _cat.refreshInstalled();
   }
 }
 
 List<StoreItem> get _appItems => [for (final a in _cat.apps) StoreItem.app(a)];
-List<StoreItem> get _addonItems => [for (final e in _cat.addons) StoreItem.addon(e)];
 
-/// The Korie Store: Korie's own apps and add-ons, to get and keep up to date.
+/// The Korie Store: Korie's own apps, to get and keep up to date.
 class KorieStore extends StatefulWidget {
   const KorieStore({super.key, this.tab = StoreTab.discover});
   final StoreTab tab;
@@ -103,7 +81,6 @@ class _KorieStoreState extends State<KorieStore> {
   void initState() {
     super.initState();
     _cat.addListener(_changed);
-    _host.addListener(_changed);
     Island.instance.addListener(_changed);
     Android.also('appsChanged', _appsChanged);
     if (_cat.stale) _cat.load();
@@ -113,7 +90,6 @@ class _KorieStoreState extends State<KorieStore> {
   @override
   void dispose() {
     _cat.removeListener(_changed);
-    _host.removeListener(_changed);
     Island.instance.removeListener(_changed);
     Android.unlisten('appsChanged', _appsChanged);
     for (final n in _tabNodes.values) {
@@ -196,16 +172,12 @@ class _KorieStoreState extends State<KorieStore> {
   }
 
   Widget _body(TvGeo g) {
-    if (_cat.reached == null && _cat.apps.isEmpty && _cat.addons.isEmpty) {
+    if (_cat.reached == null && _cat.apps.isEmpty) {
       return Center(child: Text('Loading the Store…', style: tx(g.dp(20), opacity: 0.7)));
     }
     final parts = switch (tab) {
       StoreTab.discover => _discover(g),
       StoreTab.apps => _list(g, 'Apps', _appItems, empty: 'No apps here yet'),
-      StoreTab.addons => [
-          ..._list(g, 'Add-ons', _addonItems, empty: 'The add-on list could not be reached'),
-          if (Android.on) _pills(g, [TvPill(g: g, label: 'From the Download Folder', icon: Icons.folder_outlined, onTap: () => installFromDownloads(context))]),
-        ],
       StoreTab.updates => _updates(g),
       StoreTab.search => _searchParts(g),
     };
@@ -232,7 +204,7 @@ class _KorieStoreState extends State<KorieStore> {
       if (f != null) _Hero(g: g, item: StoreItem.app(f), onTap: () => _open(StoreItem.app(f))),
       ..._notReached(g),
       // One row, so Up and Down never jump past a row.
-      if (_appItems.isNotEmpty || _addonItems.isNotEmpty) _row(g, 'Made for Korie', [..._appItems, ..._addonItems]),
+      if (_appItems.isNotEmpty) _row(g, 'Made for Korie', _appItems),
     ];
   }
 
@@ -273,10 +245,6 @@ class _KorieStoreState extends State<KorieStore> {
       final it = StoreItem.app(a);
       rows.add(_UpdateRow(g: g, name: a.name, line: '${a.installed?.name ?? ''} → ${a.version}', gradient: it.gradient, icon: tvIcon(a.icon), onTap: () => it.act(context)));
     }
-    for (final e in _cat.addonUpdates) {
-      final it = StoreItem.addon(e);
-      rows.add(_UpdateRow(g: g, name: '${e.name} add-on', line: '${it.installed} → ${e.version}', gradient: it.gradient, icon: tvIcon(e.icon), onTap: () => it.act(context)));
-    }
     final busy = Island.instance.updating;
     return [
       Padding(
@@ -301,7 +269,7 @@ class _KorieStoreState extends State<KorieStore> {
     ];
   }
 
-  /// Apps first, then add-ons and Korie itself (which closes Korie while it updates).
+  /// Apps first, then Korie itself (Android closes Korie while it updates).
   Future<void> _updateAll() async {
     for (final a in _cat.appUpdates) {
       if (!mounted) return;
@@ -312,10 +280,10 @@ class _KorieStoreState extends State<KorieStore> {
   }
 
   List<Widget> _searchParts(TvGeo g) {
-    final all = [..._appItems, ..._addonItems];
+    final all = _appItems;
     final found = query.isEmpty ? <StoreItem>[] : all.where((i) => i.matches(query)).toList();
     return [
-      _pills(g, [TvPill(g: g, label: query.isEmpty ? 'Search Apps and Add-ons' : query, icon: Icons.search_rounded, onTap: _search)]),
+      _pills(g, [TvPill(g: g, label: query.isEmpty ? 'Search Apps' : query, icon: Icons.search_rounded, onTap: _search)]),
       if (query.isNotEmpty && found.isEmpty) Padding(padding: EdgeInsets.fromLTRB(g.side, g.dp(6), g.side, 0), child: Text('Nothing found for "$query".', style: tx(g.dp(19), opacity: 0.7))),
       if (found.isNotEmpty) _row(g, 'Results', found),
     ];
@@ -337,10 +305,12 @@ class _TabPill extends StatelessWidget {
     focusNode: focusNode,
     builder: (context, f) {
       final dark = f;
-      return AnimatedScale(
+      return Lift(
         scale: f ? 1.06 : 1,
         duration: const Duration(milliseconds: 150),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
           height: g.dp(42),
           padding: EdgeInsets.symmetric(horizontal: g.dp(icon == null ? 20 : 14)),
           alignment: Alignment.center,
@@ -379,10 +349,12 @@ class _StoreTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AnimatedScale(
+            Lift(
               scale: f ? 1.07 : 1,
               duration: const Duration(milliseconds: 160),
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
                 width: w,
                 height: h,
                 decoration: BoxDecoration(
@@ -429,10 +401,12 @@ class _Hero extends StatelessWidget {
       child: Focusable(
         onTap: onTap,
         autofocus: true,
-        builder: (context, f) => AnimatedScale(
+        builder: (context, f) => Lift(
           scale: f ? 1.015 : 1,
           duration: const Duration(milliseconds: 160),
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
             height: g.dp(280),
             padding: EdgeInsets.symmetric(horizontal: g.dp(36)),
             decoration: BoxDecoration(
@@ -536,7 +510,7 @@ class _UpdateRow extends StatelessWidget {
   );
 }
 
-/// An app's or add-on's own page: what it is, its button, and the facts about it.
+/// An app's own page: what it is, its button, and the facts about it.
 class StorePage extends StatefulWidget {
   const StorePage({super.key, required this.item});
   final StoreItem item;
@@ -549,14 +523,12 @@ class _StorePageState extends State<StorePage> {
   void initState() {
     super.initState();
     _cat.addListener(_changed);
-    _host.addListener(_changed);
     Island.instance.addListener(_changed);
   }
 
   @override
   void dispose() {
     _cat.removeListener(_changed);
-    _host.removeListener(_changed);
     Island.instance.removeListener(_changed);
     super.dispose();
   }
@@ -588,7 +560,6 @@ class _StorePageState extends State<StorePage> {
       child: LayoutBuilder(
         builder: (context, c) {
           final g = TvGeo(c.maxWidth, c.maxHeight);
-          final uses = it.addon?.uses ?? const <String>[];
           return FocusTraversalGroup(
             policy: tvTraversal,
             child: SingleChildScrollView(
@@ -623,7 +594,7 @@ class _StorePageState extends State<StorePage> {
                             Row(
                               children: [
                                 TvPill(g: g, label: it.action, autofocus: true, onTap: () => it.act(context)),
-                                if (!it.isAddon && it.installed.isNotEmpty) ...[
+                                if (it.installed.isNotEmpty) ...[
                                   SizedBox(width: g.dp(14)),
                                   TvPill(g: g, label: 'Uninstall', onTap: () => Android.uninstall(it.id)),
                                 ],
@@ -642,8 +613,7 @@ class _StorePageState extends State<StorePage> {
                       children: [
                         _fact(g, 'Version', it.version.isEmpty ? '–' : it.version),
                         _fact(g, 'Installed', it.installed.isEmpty ? 'No' : it.installed),
-                        if (it.app != null) _fact(g, 'Licence', it.app!.licence.isEmpty ? '–' : it.app!.licence),
-                        if (it.isAddon) _fact(g, 'It can', uses.isEmpty ? 'Nothing outside Korie' : uses.map(AddonManifest.explain).join(', ')),
+                        _fact(g, 'Licence', it.app.licence.isEmpty ? '–' : it.app.licence),
                       ],
                     ),
                   ),

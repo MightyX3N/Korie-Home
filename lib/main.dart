@@ -6,20 +6,17 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:path_provider/path_provider.dart';
 
-import 'addons/host.dart';
-import 'browser/background.dart';
-import 'browser/browser.dart';
-import 'addons/korie_ui.dart';
 import 'android.dart';
 import 'home_cache.dart';
 import 'island.dart';
 import 'player/player.dart';
-import 'player/playlists.dart';
-import 'screens/addons.dart';
+import 'radio/radio.dart';
 import 'screens/home.dart';
 import 'screens/profiles.dart';
 import 'screens/setup.dart';
 import 'store.dart';
+import 'ui/motion.dart';
+import 'ui/sounds.dart';
 import 'ui/ask.dart';
 
 Future<void> main() async {
@@ -54,14 +51,6 @@ Future<void> main() async {
   const MethodChannel('korie/home').setMethodCallHandler((call) async {
     if (call.method == 'home') Home.homeKey.currentState?.homePressed();
   });
-  // Full-screen pages left with Home run on in the background; the island opens them again.
-  BackgroundPages.instance
-    ..store = store
-    ..navigator = korieNavigator
-    ..reopen = (p) {
-      final nav = korieNavigator.currentState;
-      if (nav != null) FullPage.open(nav, url: p.url, title: p.title, resume: p.key);
-    };
   // After sleeping or a restart: straight into the profile Who's Watching starts as (its PIN
   // is asked on Home), or Who's Watching itself.
   final start = store.startProfile;
@@ -71,57 +60,31 @@ Future<void> main() async {
   }
   runApp(Korie(store: store, pick: woke && store.pickOnWake));
   debugPrint('korie: running');
-  await startAddons(store);
+  await startServices(store);
 }
 
-/// The navigator of the whole app: add-ons ask their questions on top of whatever is open.
+/// The navigator of the whole app: messages and the player's pages open on top of whatever is open.
 final korieNavigator = GlobalKey<NavigatorState>();
 
-Future<void> startAddons(Store store) async {
-  final host = AddonHost.instance;
-  // Korie's own player: korie.play from add-ons (video full screen, sound in the background).
+/// What runs beside the screens: Radio (and its player) and the island's updates.
+Future<void> startServices(Store store) async {
   KoriePlayer.instance.navigator = korieNavigator;
-  Playlists.instance.store = store;
-  host.ui = KorieAddonUi(store, korieNavigator)
-    ..play = KoriePlayer.instance.play
-    ..stop = KoriePlayer.instance.stop;
-  var lastProfile = store.current.id;
-  store.addListener(() {
-    if (store.current.id == lastProfile) return;
-    lastProfile = store.current.id;
-    host.tell('profile', [KorieAddonUi.profileValue(store.current)]);
-  });
-  await host.init(
-    await getApplicationSupportDirectory(),
-    device: {
-      'tv': true,
-      'touch': false,
-      'android': Platform.isAndroid,
-      'model': Platform.operatingSystem,
-      'language': Platform.localeName.split(RegExp('[_.-]')).first,
-      'korie': Android.version,
-    },
-  );
-  // The add-ons' carousel items for the profile that was used last (most often the one picked).
-  if (store.setupDone) HomeCache.instance.refreshAddons(store.current.id);
-  // A .korie file opened from a file manager.
-  Future<void> openedFile() async {
-    final uri = await Android.pendingFile();
-    final ctx = korieNavigator.currentState?.overlay?.context;
-    if (uri == null || ctx == null || !ctx.mounted) return;
-    await installBytes(ctx, await Android.readFile(uri));
+  Motion.level = store.motion;
+  NavSounds.start(store);
+  // Korie had add-ons up to 2.14 (films came from them; Radio was one): they and their data go.
+  final base = await getApplicationSupportDirectory();
+  await KorieRadio.instance.adoptAddon(Directory('${base.path}/addon-data'));
+  for (final name in ['addons', 'addon-data']) {
+    final d = Directory('${base.path}/$name');
+    try {
+      if (d.existsSync()) d.deleteSync(recursive: true);
+    } catch (_) {}
   }
-
-  Android.listen('fileOpened', openedFile);
-  await openedFile();
+  await KorieRadio.instance.start(store);
   Island.instance
     ..say = (t) {
       final o = korieNavigator.currentState?.overlay;
       if (o != null) showToast(o, t);
-    }
-    ..askUpdate = (p) {
-      final ctx = korieNavigator.currentState?.overlay?.context;
-      if (ctx != null) confirmInstall(ctx, p);
     }
     ..start();
 }

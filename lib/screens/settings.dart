@@ -1,9 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../addons/host.dart';
 import '../android.dart';
-import '../browser/background.dart';
-import 'addons.dart';
 import '../geo.dart';
 import '../island.dart';
 import '../store.dart';
@@ -152,12 +149,6 @@ class _SettingsState extends State<Settings> {
     return on.isEmpty ? 'Off' : on.join(' & ');
   }
 
-  String get _addonSummary {
-    final names = [for (final a in AddonHost.instance.installed.values) if (a.enabled) a.manifest.name]..sort();
-    if (names.isEmpty) return 'None';
-    return names.length <= 2 ? names.join(', ') : '${names.take(2).join(', ')} +${names.length - 2}';
-  }
-
   void _push(Widget w) => Navigator.of(context).push(fadeRoute(w)).then((_) => _perm());
 
   @override
@@ -183,18 +174,13 @@ class _SettingsState extends State<Settings> {
             store.setStartAs(ids[(ids.indexOf(store.startAs) + 1) % ids.length]);
           },
         ),
-      // The apps' part of the carousel needs the TV's program guide; elsewhere only add-ons fill it.
+      // The carousel comes from the TV's program guide (what apps publish).
       if (supported)
         SRow(
           'Top Shelf',
           value: _shelfSummary,
           onTap: () => _push(_TopShelf(store: store)),
         ),
-      SRow(
-        'Add-ons',
-        value: _addonSummary,
-        onTap: () => _push(const AddonsSettings()),
-      ),
       if (supported)
         SRow(
           'Continue Watching',
@@ -222,7 +208,6 @@ class _SettingsState extends State<Settings> {
         value: store.wallpaper,
         onTap: () => _push(_Wallpaper(store: store)),
       ),
-      SRow('Background', value: _backgroundSummary(store), onTap: () => _push(_Background(store: store))),
       SRow('About', value: 'Version ${Android.version}', onTap: () => _push(_About(store: store))),
       SRow('TV Settings', onTap: Android.tvSettings, chevron: false),
     ],
@@ -247,43 +232,6 @@ class _TopShelfState extends State<_TopShelf> {
       rows: [
         SRow('Continue Watching', value: s.showContinue ? 'On' : 'Off', chevron: false, onTap: () => setState(() => s.setShowContinue(!s.showContinue))),
         SRow('From Your Apps', value: s.showAppRows ? 'On' : 'Off', chevron: false, onTap: () => setState(() => s.setShowAppRows(!s.showAppRows))),
-      ],
-    );
-  }
-}
-
-String _minutes(int m) => m <= 0 ? 'Never' : (m >= 60 ? '${m ~/ 60} hour' : '$m min');
-
-String _backgroundSummary(Store s) => 'At most ${s.backgroundMax} · ${s.backgroundClose <= 0 ? 'kept' : 'closed after ${_minutes(s.backgroundClose)}'}';
-
-/// Pages left running with the remote's Home button (a game stream, say): how long they are
-/// kept unused, and how many at most. OK goes to the next choice.
-class _Background extends StatefulWidget {
-  const _Background({required this.store});
-  final Store store;
-  @override
-  State<_Background> createState() => _BackgroundState();
-}
-
-class _BackgroundState extends State<_Background> {
-  static const closes = [5, 15, 30, 60, 0];
-  static const maxes = [1, 2, 3];
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.store;
-    T next<T>(List<T> l, T v) => l[(l.indexOf(v) + 1) % l.length];
-    return SettingsPage(
-      title: 'Background',
-      subtitle: 'Pages left running with Home',
-      icon: Icons.layers_rounded,
-      rows: [
-        SRow('Close Unused Pages After', value: _minutes(s.backgroundClose), chevron: false, onTap: () => setState(() => s.setBackgroundClose(next(closes, s.backgroundClose)))),
-        SRow('Keep at Most', value: '${s.backgroundMax}', chevron: false, onTap: () {
-            setState(() => s.setBackgroundMax(next(maxes, s.backgroundMax)));
-            BackgroundPages.instance.trim();
-          },
-        ),
       ],
     );
   }
@@ -353,10 +301,7 @@ class _AboutState extends State<_About> {
     if (island.updating != null) return island.updating!;
     if (checking) return 'Checking…';
     if (island.hasUpdate) {
-      final app = island.newApp;
-      final n = island.newAddons.length;
-      final what = [if (app != null) 'Korie ${app.version}', if (n > 0) n == 1 ? '1 add-on' : '$n add-ons'].join(' and ');
-      return '$what ready · Update';
+      return 'Korie ${island.newApp!.version} ready · Update';
     }
     if (island.checkedAt == null) return '';
     return island.checkFailed ? 'Could not check: is the TV online?' : 'Up to date';

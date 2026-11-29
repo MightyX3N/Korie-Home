@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -9,23 +8,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../android.dart';
 import '../geo.dart';
 import '../home_cache.dart';
-import '../addons/host.dart';
 import '../island.dart';
-import '../net.dart';
-import '../ui/ask.dart';
 import '../store.dart';
-import '../browser/background.dart';
 import '../browser/browser.dart';
-import '../tv/library.dart';
-import '../tv/tv.dart';
+import '../radio/radio_page.dart';
 import 'store.dart';
-import '../tv/widgets.dart' show tvIcon;
 import '../ui/common.dart';
 import '../ui/menu.dart';
 import '../ui/tile.dart';
 import 'folder.dart';
 import 'profiles.dart';
 import 'signin.dart';
+import 'control_center.dart';
 import 'settings.dart';
 
 /// Home: the carousel at the top, the dock (the first row of apps) on glass, every other app
@@ -47,8 +41,6 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
 
   /// The apps Android has, and Korie's own cards that sit among them: Korie TV and add-ons' tiles.
   List<App> _android = [], _extra = [];
-  List<TvTile> _tiles = [];
-  final Map<String, Uint8List?> _tileArt = {};
   final Map<String, FocusNode> nodes = {};
   final carouselNode = FocusNode(debugLabel: 'carousel');
 
@@ -61,24 +53,12 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   bool carouselFocused = false;
   String? movingId;
 
-  late final AnimationController scrollAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+  late final AnimationController scrollAnim = AnimationController(vsync: this, duration: Motion.d(const Duration(milliseconds: 260)));
   double scrollFrom = 0, scrollTo = 0;
   double get scroll => ui.lerpDouble(scrollFrom, scrollTo, Curves.easeOutCubic.transform(scrollAnim.value))!;
 
   Timer? shelfTimer;
   late final AppLifecycleListener life;
-  StreamSubscription? _addonUpdates;
-  String _homeAddons = '';
-
-  /// An add-on that answers "home" was added, removed or (re)started.
-  void _addonsChanged() {
-    _loadExtras();
-    final h = AddonHost.instance.handlersOf('home').map((a) => a.id).join(',');
-    if (h == _homeAddons) return;
-    _homeAddons = h;
-    _loadShelf();
-  }
-
   @override
   void initState() {
     super.initState();
@@ -89,17 +69,12 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     _android = cache.apps;
     _extra = cache.extra;
     apps = [..._android, ..._extra];
-    _show(cache.deviceGranted, cache.device, cache.addons[store.current.id] ?? const []);
+    _show(cache.deviceGranted, cache.device);
     if (apps.isNotEmpty) _focusFirstApp();
     _ready = true;
     _loadApps();
     _loadShelf();
     shelfTimer = Timer.periodic(const Duration(minutes: 2), (_) => _loadShelf());
-    AddonHost.instance.addListener(_addonsChanged);
-    _addonUpdates = AddonHost.instance.updates.stream.listen((u) {
-      if (u.what == 'home') _loadShelf();
-      if (u.what == 'tiles' || u.what == 'tv') _loadExtras();
-    });
     _loadExtras();
     WidgetsBinding.instance.addPostFrameCallback((_) => _keepHomeRole());
     if (Home.unlockAtStart) {
@@ -131,8 +106,6 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   void dispose() {
     store.removeListener(_changed);
     shelfTimer?.cancel();
-    AddonHost.instance.removeListener(_addonsChanged);
-    _addonUpdates?.cancel();
     life.dispose();
     scrollAnim.dispose();
     carouselNode.dispose();
@@ -171,72 +144,33 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     });
   }
 
-  bool _extrasBusy = false, _extrasAgain = false;
-
-  /// The Browser card and add-ons' own tiles. (Films and series are the Korie TV app's now.)
-  Future<void> _loadExtras() async {
-    // Until the add-ons have started, the cards kept from last time stay as they are.
-    if (!AddonHost.instance.ready) return;
-    if (_extrasBusy) {
-      _extrasAgain = true;
-      return;
-    }
-    _extrasBusy = true;
-    try {
-      final lib = TvLibrary(AddonHost.instance);
-      final tiles = await lib.tiles();
-      final extra = <App>[
-        App(id: Store.storeId, label: 'Store', system: true),
-        App(id: Store.browserId, label: 'Browser', system: true),
-      ];
-      for (final t in tiles) {
-        if (!_tileArt.containsKey(t.image)) {
-          Uint8List? b;
-          try {
-            b = t.image.startsWith('http') ? await fetchBytes(t.image) : (t.image.isEmpty ? null : await File(t.image).readAsBytes());
-          } catch (_) {}
-          _tileArt[t.image] = b;
-        }
-        extra.add(App(id: t.appId, label: t.title, banner: _tileArt[t.image], system: true));
-      }
-      if (!mounted) return;
-      final same = extra.length == _extra.length && [for (var i = 0; i < extra.length; i++) extra[i].id == _extra[i].id && extra[i].label == _extra[i].label && extra[i].banner == _extra[i].banner].every((x) => x);
-      _tiles = tiles;
-      if (same) return;
-      _extra = extra;
-      HomeCache.instance.setExtra(extra);
-      setState(() => apps = [..._android, ...extra]);
-    } finally {
-      _extrasBusy = false;
-      if (_extrasAgain) {
-        _extrasAgain = false;
-        _loadExtras();
-      }
-    }
+  /// Korie's own cards among the apps: the Store, the Browser and Radio.
+  void _loadExtras() {
+    final extra = <App>[
+      App(id: Store.storeId, label: 'Store', system: true),
+      App(id: Store.browserId, label: 'Browser', system: true),
+      App(id: Store.radioId, label: 'Radio', system: true),
+    ];
+    final same = extra.length == _extra.length && [for (var i = 0; i < extra.length; i++) extra[i].id == _extra[i].id].every((x) => x);
+    if (same) return;
+    _extra = extra;
+    HomeCache.instance.setExtra(extra);
+    setState(() => apps = [..._android, ...extra]);
   }
 
   /// Korie's own cards among the apps: no App Info or Uninstall for these.
-  static bool isOwn(String id) => id == Store.settingsId || id == Store.folderId || id == Store.tvId || id == Store.browserId || id == Store.storeId || id.startsWith('addon:');
+  static bool isOwn(String id) => id == Store.settingsId || id == Store.folderId || id == Store.browserId || id == Store.storeId || id == Store.radioId;
 
   Future<void> _loadShelf() async {
-    final cache = HomeCache.instance;
-    final profile = store.current.id;
-    // The apps' part and the add-ons' part come in their own time; each shows as soon as it is there.
-    final device = cache.refreshDevice().then((r) {
-      if (mounted) _show(r.granted, r.items, cache.addons[profile] ?? const []);
-    });
-    final addons = cache.refreshAddons(profile).then((a) {
-      if (mounted) _show(cache.deviceGranted, cache.device, a);
-    });
-    await Future.wait([device, addons]);
+    final r = await HomeCache.instance.refreshDevice();
+    if (mounted) _show(r.granted, r.items);
   }
 
-  /// The carousel from the apps' items and the add-ons' items: Continue Watching from apps
-  /// first, then the add-ons' items, then the apps' own rows.
-  void _show(bool granted, List<ShelfItem> device, List<ShelfItem> fromAddons) {
+  /// The carousel: what apps give Android (Continue Watching first, then their rows).
+  void _show(bool granted, List<ShelfItem> device) {
     final removed = store.removed;
     final fromApps = device.where((i) => !removed.contains(i.key)).where((i) => i.isContinue ? store.showContinue : store.showAppRows).toList();
-    final items = [...fromApps.where((i) => i.isContinue), ...fromAddons.where((i) => !removed.contains(i.key)), ...fromApps.where((i) => !i.isContinue)];
+    final items = [...fromApps.where((i) => i.isContinue), ...fromApps.where((i) => !i.isContinue)];
     void apply() {
       shelfGranted = granted;
       shelf = items;
@@ -256,54 +190,8 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     }();
   }
 
-  /// OK on a carousel item: an app's item opens in its app. An add-on's item plays at once: a film
-  /// with Resume (or Play), a series at the episode the add-on points to (the one in progress or
-  /// next up, its "focus"). [choose] (the hold menu's Episodes) lists seasons and episodes
-  /// instead, opened at that same season and episode.
-  Future<void> _openShelf(ShelfItem it, {bool choose = false}) async {
-    final id = it.addon;
-    if (id == null) return Android.openItem(it);
-    final host = AddonHost.instance;
-    final item = it.data ?? const {};
-    final detail = host.handles(id).contains('detail') ? await host.call(id, 'detail', [item]) : null;
-    if (!mounted) return;
-    final d = detail is Map ? detail : const {};
-    final buttons = [for (final b in (d['buttons'] is List ? d['buttons'] as List : const [])) if (b is Map) b];
-    final seasons = [for (final b in (d['seasons'] is List ? d['seasons'] as List : const [])) if (b is Map) b];
-    if (seasons.isNotEmpty) {
-      final focus = d['focus'] is Map ? d['focus'] as Map : const {};
-      var si = seasons.indexWhere((x) => x['id'] == focus['season']);
-      if (choose || si < 0 || focus['episode'] == null) {
-        final picked = seasons.length == 1 ? 0 : await askChoice(context, title: it.title, choices: [for (final x in seasons) '${x['name'] ?? x['id']}'], selected: si);
-        if (picked == null || !mounted) return;
-        si = picked;
-      }
-      final raw = await host.call(id, 'episodes', [item, seasons[si]['id']]);
-      if (!mounted || raw is! List) return;
-      final eps = [for (final x in raw) if (x is Map) x];
-      if (eps.isEmpty) return;
-      final ei = eps.indexWhere((x) => x['id'] == focus['episode']);
-      if (!choose && ei >= 0) {
-        await host.call(id, 'action', [eps[ei], 'resume']);
-        return;
-      }
-      final e = await askChoice(context, title: '${it.title} · ${seasons[si]['name'] ?? ''}', choices: [for (final x in eps) '${x['title'] ?? ''}'], selected: ei);
-      if (e == null) return;
-      await host.call(id, 'action', [eps[e], 'play']);
-      return;
-    }
-    if (buttons.isEmpty) {
-      await host.call(id, 'action', [item, 'play']);
-      return;
-    }
-    var pick = 0; // the first button: Resume when started, else Play
-    if (choose && buttons.length > 1) {
-      final c = await askChoice(context, title: it.title, choices: [for (final b in buttons) b['sub'] == null ? '${b['label']}' : '${b['label']} · ${b['sub']}']);
-      if (c == null) return;
-      pick = c;
-    }
-    await host.call(id, 'action', [item, buttons[pick]['id'] ?? 'play']);
-  }
+  /// OK on a carousel item: it opens in its app.
+  Future<void> _openShelf(ShelfItem it) => Android.openItem(it);
 
   // ------------------------------------------------------------- the grid
 
@@ -331,20 +219,10 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     if (id == Store.browserId) {
       return const CardLook(label: 'Browser', icon: Icons.explore_outlined, colors: [Color(0xFF4C8DF6), Color(0xFF1D4ED8)], caption: 'Browser');
     }
-    if (id == Store.tvId) {
-      return const CardLook(label: 'Korie TV', icon: Icons.live_tv_rounded, colors: [Color(0xFF34386E), Color(0xFF15162E)], caption: 'Korie TV');
+    if (id == Store.radioId) {
+      return const CardLook(label: 'Radio', icon: Icons.radio_rounded, colors: [Color(0xFFE0533D), Color(0xFF8E2418)], caption: 'Radio');
     }
     final a = apps.firstWhere((x) => x.id == id);
-    if (id.startsWith('addon:') && a.banner == null) {
-      final t = _tiles.where((t) => t.appId == id).firstOrNull;
-      final c = t?.colors ?? const [];
-      return CardLook(
-        label: a.label,
-        icon: tvIcon(t?.icon ?? 'list'),
-        colors: c.length >= 2 ? [Color(c[0]), Color(c[1])] : (c.length == 1 ? [Color(c[0]), Color(c[0])] : null),
-        caption: a.label,
-      );
-    }
     return CardLook(label: a.label, app: a);
   }
 
@@ -361,6 +239,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     if ((target - scrollTo).abs() < 0.5) return;
     scrollFrom = scroll;
     scrollTo = target;
+    scrollAnim.duration = Motion.d(const Duration(milliseconds: 260));
     scrollAnim.forward(from: 0);
   }
 
@@ -369,20 +248,12 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
       Navigator.of(context).push(_fade(Settings(store: store)));
     } else if (id == Store.folderId) {
       Navigator.of(context).push(_fade(Folder(store: store, apps: apps)));
-    } else if (id == Store.tvId) {
-      Navigator.of(context).push(_fade(KorieTv(store: store)));
     } else if (id == Store.browserId) {
       Navigator.of(context).push(_fade(KorieBrowser(store: store)));
     } else if (id == Store.storeId) {
       Navigator.of(context).push(_fade(const KorieStore()));
-    } else if (id.startsWith('addon:')) {
-      final t = _tiles.where((t) => t.appId == id).firstOrNull;
-      if (t == null) return;
-      if (t.section != null) {
-        Navigator.of(context).push(_fade(KorieTv(store: store, page: t.section!)));
-      } else {
-        AddonHost.instance.call(t.addon, 'tile', [t.id]);
-      }
+    } else if (id == Store.radioId) {
+      Navigator.of(context).push(_fade(const RadioPage()));
     } else {
       Android.launch(id);
     }
@@ -465,14 +336,12 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
 
   Future<void> startAs(Profile p) async {
     if (p.id != store.current.id) store.choose(p);
-    if (p.pin == null && p.links.isEmpty) return;
+    if (p.pin == null) return;
     if (await unlockProfile(context, store, p) || !mounted) return;
     Navigator.of(context).push(_fade(Profiles(store: store, atStart: true, overHome: true)));
   }
 
   void homePressed() {
-    // A full-screen page keeps running in the background instead of closing.
-    BackgroundPages.instance.homePressed();
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() => movingId = null);
     back();
@@ -526,7 +395,6 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
       title: it.title,
       items: [
         MenuItem(it.button, () => _openShelf(it)),
-        if (it.addon != null) MenuItem(it.data?['type'] == 'series' ? 'Episodes' : 'More', () => _openShelf(it, choose: true)),
         MenuItem('Remove', () => store.removeItem(it.key)),
       ],
     );
@@ -546,7 +414,9 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         child: LayoutBuilder(
           builder: (context, c) {
             final g = Geo(c.maxWidth, c.maxHeight);
-            return AnimatedBuilder(animation: scrollAnim, builder: (context, _) => _page(context, g));
+            // Built again only when something changes; the scroll itself just moves what is built
+            // (see the grid below), so a row change does not rebuild every app 60 times a second.
+            return _page(context, g);
           },
         ),
       ),
@@ -555,11 +425,11 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
 
   Widget _page(BuildContext context, Geo g) {
     final ids = shown;
-    final s = scroll;
     final row = focusedIndex ~/ g.cols;
     final hasItem = shelf.isNotEmpty;
     final item = hasItem ? shelf[heroIndex.clamp(0, shelf.length - 1)] : null;
-    final heroShown = hasItem && s < 1 && (carouselFocused || row == 0);
+    // Where the scroll is going (not where it is this frame): the page is not built every frame.
+    final heroShown = hasItem && scrollTo < 1 && (carouselFocused || row == 0);
     final screen = Size(g.w, g.h);
     final wall = wallpaperGradient(store.wallpaper);
     final blurred = heroShown && item != null ? tiny[item.key] : null;
@@ -573,7 +443,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         ),
         Positioned.fill(
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
+            duration: Motion.d(const Duration(milliseconds: 300)),
             child: heroShown && item?.art != null
                 ? _Artwork(key: ValueKey(item!.key), bytes: item.art!, width: g.w)
                 : const SizedBox.expand(key: ValueKey('none')),
@@ -613,28 +483,28 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         // Title, app and time left; overview and button only while the carousel itself is focused.
         if (item != null)
           AnimatedPositioned(
-            duration: const Duration(milliseconds: 260),
+            duration: Motion.d(const Duration(milliseconds: 260)),
             curve: Curves.easeOutCubic,
             left: g.side,
             bottom: carouselFocused ? g.dp(40) : g.h - (g.dockTop - g.dp(36)),
             child: IgnorePointer(
               child: AnimatedOpacity(
                 opacity: heroShown ? 1 : 0,
-                duration: const Duration(milliseconds: 200),
+                duration: Motion.d(const Duration(milliseconds: 200)),
                 child: _HeroInfo(item: item, g: g, open: carouselFocused),
               ),
             ),
           ),
         if (item != null && shelf.length > 1)
           AnimatedPositioned(
-            duration: const Duration(milliseconds: 260),
+            duration: Motion.d(const Duration(milliseconds: 260)),
             left: 0,
             right: 0,
             bottom: carouselFocused ? g.dp(22) : g.h - (g.dockTop - g.dp(12)),
             child: IgnorePointer(
               child: AnimatedOpacity(
                 opacity: heroShown ? 1 : 0,
-                duration: const Duration(milliseconds: 200),
+                duration: Motion.d(const Duration(milliseconds: 200)),
                 child: _Dots(n: shelf.length, at: heroIndex, g: g),
               ),
             ),
@@ -644,67 +514,83 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         // slides away while the carousel has the focus.
         TweenAnimationBuilder<double>(
           tween: Tween(end: slide),
-          duration: const Duration(milliseconds: 280),
+          duration: Motion.d(const Duration(milliseconds: 280)),
           curve: Curves.easeOutCubic,
-          builder: (context, v, _) => Positioned.fill(
-            child: Transform.translate(
-              offset: Offset(0, v - s),
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onVerticalDragUpdate: (d) {
-                  final last = (ids.length - 1) ~/ g.cols;
-                  final max = g.scrollFor(last);
-                  scrollFrom = (scroll - d.delta.dy).clamp(0, max);
-                  scrollTo = scrollFrom;
-                  scrollAnim.value = 1;
-                  setState(() {});
-                },
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    if (s > 1)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: g.dockTop - g.dp(26),
-                        child: Icon(Icons.keyboard_arrow_up_rounded, size: g.dp(26), color: Colors.white70),
-                      ),
-                    Positioned(
-                      left: g.dockOuter,
-                      top: g.dockTop,
-                      width: g.w - 2 * g.dockOuter,
-                      height: g.dockH,
-                      child: GlassPanel(
-                        rect: Rect.fromLTWH(g.dockOuter, g.dockTop - s + v, g.w - 2 * g.dockOuter, g.dockH),
-                        screen: screen,
-                        radius: g.radius * 2.2,
-                        blurred: blurred,
-                        wallpaper: wall,
-                      ),
-                    ),
+          // The apps are built once here and only moved while the page scrolls or slides.
+          child: RepaintBoundary(
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
                     for (final (i, id) in ids.indexed)
-                      Positioned(
-                        key: ValueKey(id),
-                        left: g.colLeft(i % g.cols),
-                        top: g.rowTop(i ~/ g.cols),
-                        child: AppCard(
-                          look: lookFor(id),
-                          geo: g,
-                          focusNode: nodeFor(id),
-                          showLabel: i >= g.cols,
-                          firstInRow: i % g.cols == 0,
-                          lastInRow: i % g.cols == g.cols - 1 || i == ids.length - 1,
-                          moving: movingId == id,
-                          onFocused: () => _focused(i, g),
-                          onOpen: () => open(id),
-                          onHold: () => options(id, g, i),
-                          onMove: (d) => move(d, g),
-                          onMoveDone: () => setState(() => movingId = null),
+                  Positioned(
+                    key: ValueKey(id),
+                    left: g.colLeft(i % g.cols),
+                    top: g.rowTop(i ~/ g.cols),
+                    child: AppCard(
+                      look: lookFor(id),
+                      geo: g,
+                      focusNode: nodeFor(id),
+                      showLabel: i >= g.cols,
+                      firstInRow: i % g.cols == 0,
+                      lastInRow: i % g.cols == g.cols - 1 || i == ids.length - 1,
+                      moving: movingId == id,
+                      onFocused: () => _focused(i, g),
+                      onOpen: () => open(id),
+                      onHold: () => options(id, g, i),
+                      onMove: (d) => move(d, g),
+                      onMoveDone: () => setState(() => movingId = null),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          builder: (context, v, cards) => Positioned.fill(
+            child: AnimatedBuilder(
+              animation: scrollAnim,
+              child: cards,
+              builder: (context, cards) {
+                final s = scroll;
+                return Transform.translate(
+                  offset: Offset(0, v - s),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragUpdate: (d) {
+                      final last = (ids.length - 1) ~/ g.cols;
+                      final max = g.scrollFor(last);
+                      scrollFrom = (scroll - d.delta.dy).clamp(0, max);
+                      scrollTo = scrollFrom;
+                      scrollAnim.value = 1;
+                      setState(() {});
+                    },
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        if (s > 1)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: g.dockTop - g.dp(26),
+                            child: Icon(Icons.keyboard_arrow_up_rounded, size: g.dp(26), color: Colors.white70),
+                          ),
+                        Positioned(
+                          left: g.dockOuter,
+                          top: g.dockTop,
+                          width: g.w - 2 * g.dockOuter,
+                          height: g.dockH,
+                          child: GlassPanel(
+                            rect: Rect.fromLTWH(g.dockOuter, g.dockTop - s + v, g.w - 2 * g.dockOuter, g.dockH),
+                            screen: screen,
+                            radius: g.radius * 2.2,
+                            blurred: blurred,
+                            wallpaper: wall,
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
+                        Positioned.fill(child: cards!),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -713,14 +599,16 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         Positioned(
           right: g.dockOuter + g.dp(2),
           top: g.dp(20),
-          child: Opacity(
-            opacity: (1 - s / (g.dockTop * 0.4)).clamp(0.0, 1.0),
+          child: AnimatedBuilder(
+            animation: scrollAnim,
             child: _Capsule(
               store: store,
               g: g,
-              onSettings: () => Navigator.of(context).push(_fade(Settings(store: store))),
+              // The gear opens Control Center (Korie's Settings are its gear button).
+              onSettings: () => ControlCenter.open(context, store),
               onProfile: () => Navigator.of(context).push(_fade(Profiles(store: store))),
             ),
+            builder: (context, capsule) => Opacity(opacity: (1 - scroll / (g.dockTop * 0.4)).clamp(0.0, 1.0), child: capsule),
           ),
         ),
 
@@ -897,6 +785,8 @@ class _CapsuleState extends State<_Capsule> {
   /// The item shown in full (OK on another's small icon picks it); the most important by default.
   String? _shown;
   final _main = FocusNode(debugLabel: 'island.main');
+  final _gear = FocusNode(debugLabel: 'island.settings');
+  final _small = <String, FocusNode>{};
 
   @override
   void initState() {
@@ -908,11 +798,27 @@ class _CapsuleState extends State<_Capsule> {
   void dispose() {
     island.removeListener(_changed);
     _main.dispose();
+    _gear.dispose();
+    for (final n in _small.values) {
+      n.dispose();
+    }
     super.dispose();
   }
 
+  /// When what had focus in the island goes away (the radio is stopped, an update is done), focus
+  /// moves to what is shown there now, or to Settings, so it is never left on nothing.
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final focused = _main.hasFocus || _small.values.any((n) => n.hasFocus);
+    final keys = {for (final i in island.items) i.key};
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final k in [..._small.keys]) {
+        if (!keys.contains(k)) _small.remove(k)?.dispose();
+      }
+      if (!mounted || !focused || _main.hasFocus || _small.values.any((n) => n.hasFocus)) return;
+      (island.items.isEmpty ? _gear : _main).requestFocus();
+    });
   }
 
   @override
@@ -936,21 +842,23 @@ class _CapsuleState extends State<_Capsule> {
     final pic = g.dp(18);
     Widget picture(IslandItem it) {
       final r = BorderRadius.circular(g.dp(5));
-      if (it.art != null) return ClipRRect(borderRadius: r, child: Image.memory(it.art!, width: pic, height: pic, fit: BoxFit.cover, gaplessPlayback: true));
-      if (it.image != null && it.image!.startsWith('http')) {
-        return ClipRRect(borderRadius: r, child: Image.network(it.image!, width: pic, height: pic, fit: BoxFit.cover, errorBuilder: (_, _, _) => SizedBox(width: pic)));
-      }
-      return Container(
+      final plain = Container(
         width: pic,
         height: pic,
         decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF2E6FE0)),
         child: Icon(it.icon ?? Icons.music_note_rounded, size: g.dp(12), color: Colors.white),
       );
+      if (it.art != null) return ClipRRect(borderRadius: r, child: Image.memory(it.art!, width: pic, height: pic, fit: BoxFit.cover, gaplessPlayback: true));
+      if (it.image != null && it.image!.startsWith('http')) {
+        // A logo that can't be shown (many radio logos are .ico files) falls back to the icon.
+        return ClipRRect(borderRadius: r, child: Image.network(it.image!, width: pic, height: pic, fit: BoxFit.cover, errorBuilder: (_, _, _) => plain));
+      }
+      return plain;
     }
 
     // As wide as what it shows (a short title, a short island); long text is cut off at a limit.
     return AnimatedSize(
-      duration: const Duration(milliseconds: 250),
+      duration: Motion.d(const Duration(milliseconds: 250)),
       curve: Curves.easeOut,
       alignment: Alignment.centerRight,
       child: Container(
@@ -968,7 +876,6 @@ class _CapsuleState extends State<_Capsule> {
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: g.dp(240)),
               child: HoldFocusable(
-                key: ValueKey(item.key),
                 focusNode: _main,
                 onTap: () => item.onOk?.call(),
                 onHold: item.onHold == null ? null : () => item.onHold!.call(),
@@ -1013,6 +920,7 @@ class _CapsuleState extends State<_Capsule> {
               SizedBox(width: g.dp(2)),
               Focusable(
                 key: ValueKey('small:${o.key}'),
+                focusNode: _small.putIfAbsent(o.key, () => FocusNode(debugLabel: 'island.${o.key}')),
                 onTap: () {
                   setState(() => _shown = o.key);
                   WidgetsBinding.instance.addPostFrameCallback((_) => _main.requestFocus());
@@ -1030,7 +938,7 @@ class _CapsuleState extends State<_Capsule> {
           ],
           Clock(style: tx(g.dp(13))),
           SizedBox(width: g.dp(6)),
-          Focusable(onTap: widget.onSettings, builder: (context, f) => round(Icons.settings_rounded, f)),
+          Focusable(focusNode: _gear, onTap: widget.onSettings, builder: (context, f) => round(Icons.settings_rounded, f)),
           SizedBox(width: g.dp(2)),
           Focusable(
             onTap: widget.onProfile,

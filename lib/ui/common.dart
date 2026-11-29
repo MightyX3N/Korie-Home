@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../store.dart';
+import 'motion.dart';
+export 'motion.dart';
 
 TextStyle tx(double size, {FontWeight w = FontWeight.w500, double opacity = 1, Color color = Colors.white, double? height, double spacing = 0}) => TextStyle(
   fontFamily: 'Inter',
@@ -179,6 +181,21 @@ class Avatar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A focused card growing: [AnimatedScale] in its own layer, so only this card is painted again
+/// while it grows (on a TV's small GPU, repainting the page around it is what makes it choppy).
+class Lift extends StatelessWidget {
+  const Lift({super.key, required this.scale, required this.child, this.duration = const Duration(milliseconds: 160), this.curve = Curves.easeOutCubic});
+  final double scale;
+  final Duration duration;
+  final Curve curve;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: AnimatedScale(scale: scale, duration: Motion.d(duration), curve: curve, child: child),
+  );
 }
 
 /// A focusable thing that uses Flutter's own focus: arrows move to it, OK/Enter presses it.

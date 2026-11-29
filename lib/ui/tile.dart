@@ -82,7 +82,8 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
   }
 
   void _syncWiggle() {
-    if (widget.moving && !wiggle.isAnimating) {
+    // The wiggle is motion for its own sake: none when Motion is Off.
+    if (widget.moving && !wiggle.isAnimating && Motion.level < 2) {
       pressedWhileMoving = false;
       wiggle.repeat(reverse: true);
     } else if (!widget.moving && wiggle.isAnimating) {
@@ -191,27 +192,34 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
               ),
       );
     }
-    final card = AnimatedScale(
-      scale: scale,
-      duration: const Duration(milliseconds: 150),
-      curve: Curves.easeOut,
-      child: AnimatedBuilder(
-        animation: wiggle,
-        builder: (context, child) => Transform.rotate(angle: widget.moving ? (wiggle.value - 0.5) * 3 * math.pi / 180 : 0, child: child),
-        child: Container(
-          width: g.tileW,
-          height: g.tileH,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(g.radius),
-            color: const Color(0xFF1C1C1E),
-            boxShadow: [
-              lit
-                  ? BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: g.dp(18), offset: Offset(0, g.dp(10)))
-                  : BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: g.dp(4), offset: Offset(0, g.dp(2))),
-            ],
+    // The card grows and its shadow deepens together, over the same time, and only this card is
+    // painted again while it does (the picture on it is drawn once).
+    final grow = Motion.d(const Duration(milliseconds: 160));
+    final card = RepaintBoundary(
+      child: AnimatedScale(
+        scale: scale,
+        duration: grow,
+        curve: Curves.easeOutCubic,
+        child: AnimatedBuilder(
+          animation: wiggle,
+          builder: (context, child) => Transform.rotate(angle: widget.moving ? (wiggle.value - 0.5) * 3 * math.pi / 180 : 0, child: child),
+          child: AnimatedContainer(
+            duration: grow,
+            curve: Curves.easeOutCubic,
+            width: g.tileW,
+            height: g.tileH,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(g.radius),
+              color: const Color(0xFF1C1C1E),
+              boxShadow: [
+                lit
+                    ? BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: g.dp(18), offset: Offset(0, g.dp(10)))
+                    : BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: g.dp(4), offset: Offset(0, g.dp(2))),
+              ],
+            ),
+            child: RepaintBoundary(child: face),
           ),
-          child: face,
         ),
       ),
     );
@@ -248,7 +256,7 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
                       right: -g.gap / 2,
                       child: AnimatedOpacity(
                         opacity: lit ? 1 : 0,
-                        duration: const Duration(milliseconds: 150),
+                        duration: grow,
                         child: Text(look.label, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(13), opacity: 0.92)),
                       ),
                     ),

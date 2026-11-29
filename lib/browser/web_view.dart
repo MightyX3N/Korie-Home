@@ -22,16 +22,6 @@ class WebPage extends ChangeNotifier {
 
   void _attach(int id) => _attachTo('korie/web/$id');
 
-  /// Opens this page full screen: a plain Android web view laid over Korie, as a browser shows
-  /// it (Flutter does not draw it, so nothing of Korie can be on top of it). [resume]: a page
-  /// from the background, as it was.
-  Future<void> openFull(String url, {String? resume, String hint = ''}) async {
-    _attachTo('korie/web/full');
-    await const MethodChannel('korie/web').invokeMethod('fullOpen', {'url': url, 'resume': ?resume, 'hint': hint});
-  }
-
-  Future<void> closeFull() async => const MethodChannel('korie/web').invokeMethod('fullClose');
-
   void _attachTo(String name) {
     _ch = MethodChannel(name)..setMethodCallHandler(_event);
     if (_pending.isNotEmpty) {
@@ -87,8 +77,6 @@ class WebPage extends ChangeNotifier {
   Future<void> reload() async => _ch?.invokeMethod('reload');
   Future<void> focus() async => _ch?.invokeMethod('focus');
 
-  /// Keeps this page running in the background under [key] when its view goes.
-  Future<void> park(String key) async => _ch?.invokeMethod('park', key);
   /// A small JPEG of what the page shows now, for the tab list.
   Future<Uint8List?> picture() async => _ch?.invokeMethod<Uint8List>('picture');
   Future<int> scrollY() async => (await _ch?.invokeMethod<int>('scrollY')) ?? 0;
@@ -98,12 +86,9 @@ class WebPage extends ChangeNotifier {
 /// before it was there). Made only while the page is to be seen: a view made under something
 /// else stays blank on some TVs.
 class WebPageView extends StatefulWidget {
-  const WebPageView({super.key, required this.page, this.url = '', this.resume});
+  const WebPageView({super.key, required this.page, this.url = ''});
   final WebPage page;
   final String url;
-
-  /// The key of a page in the background to show again as it is (instead of loading [url]).
-  final String? resume;
 
   @override
   State<WebPageView> createState() => _WebPageViewState();
@@ -135,7 +120,7 @@ class _WebPageViewState extends State<WebPageView> {
         id: params.id,
         viewType: 'korie/web',
         layoutDirection: TextDirection.ltr,
-        creationParams: {'url': widget.url, 'resume': ?widget.resume},
+        creationParams: {'url': widget.url},
         creationParamsCodec: const StandardMessageCodec(),
         onFocus: () => params.onFocusChanged(true),
       );

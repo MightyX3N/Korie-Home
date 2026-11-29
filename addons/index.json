@@ -1,37 +1,4 @@
 {
   "name": "Korie add-ons",
-  "addons": [
-    {
-      "id": "openfilms",
-      "name": "Open Films",
-      "version": "1.1",
-      "author": "Korie",
-      "description": "Two free films from the Blender Foundation (CC BY), streamed from download.blender.org and played in Korie's own player, with Resume. Also the smallest example of a Korie add-on.",
-      "uses": [
-        "internet"
-      ],
-      "file": "dist/openfilms.korie",
-      "icon": "film",
-      "colors": [
-        "#2F6FB0",
-        "#173A63"
-      ]
-    },
-    {
-      "id": "radio",
-      "name": "Radio",
-      "version": "1.1",
-      "author": "Korie",
-      "description": "Internet radio by country, from the free Radio Browser directory. Its own Radio tile on Home, stations in Search, and they play in the background with the now-playing pill on Home.",
-      "uses": [
-        "internet"
-      ],
-      "file": "dist/radio.korie",
-      "icon": "radio",
-      "colors": [
-        "#E0533D",
-        "#9A2A1E"
-      ]
-    }
-  ]
+  "addons": []
 }

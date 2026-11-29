@@ -45,49 +45,6 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var homeChannel: MethodChannel? = null
     private var permResult: MethodChannel.Result? = null
-    /** A .korie file opened from a file manager, waiting for Flutter to ask for it. */
-    private var pendingFile: String? = null
-
-    // ------------------------------------------------------------------ the browser
-
-    /**
-     * A page open full screen (an add-on's, such as a game stream): every key and the controller go
-     * straight to the page, not through Flutter. Only Back from the remote stays Korie's, so a
-     * controller's B button (which Android otherwise turns into Back) plays the game.
-     */
-    @Volatile private var webDirect = false
-
-    private fun findWebView(v: android.view.View?): android.webkit.WebView? {
-        KorieWebView.full?.let { return it.web() }
-        if (v is android.webkit.WebView && v.isShown) return v
-        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) findWebView(v.getChildAt(i))?.let { return it }
-        return null
-    }
-
-    private fun fromController(e: android.view.InputEvent): Boolean {
-        val s = e.source
-        return (s and android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD ||
-            (s and android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK
-    }
-
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (webDirect && !(event.keyCode == android.view.KeyEvent.KEYCODE_BACK && !fromController(event))) {
-            val wv = findWebView(window.decorView)
-            if (wv != null) {
-                wv.dispatchKeyEvent(event)
-                return true // handled: no Back made from an unused controller button
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
-    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
-        if (webDirect && fromController(event)) {
-            val wv = findWebView(window.decorView)
-            if (wv != null) return wv.dispatchGenericMotionEvent(event) || true
-        }
-        return super.dispatchGenericMotionEvent(event)
-    }
 
     /** The TV went to sleep: Who's Watching is asked when it is used again. */
     private val screenOff = object : BroadcastReceiver() {
@@ -108,11 +65,25 @@ class MainActivity : FlutterActivity() {
         return woke
     }
 
+    /**
+     * Apps installed, removed or changed: Home reloads its apps. Android also says "changed" when
+     * a part of a package is switched on or off (its own system package every few seconds on some
+     * TVs), so a change counts only for an app Home shows or can open, and a burst of them (apps updating
+     * one after another) makes one reload.
+     */
+    private val appsReload = Runnable { channel?.invokeMethod("appsChanged", null) }
     private val packagesChanged = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            channel?.invokeMethod("appsChanged", null)
+            val pkg = i.data?.schemeSpecificPart ?: ""
+            if (i.action == Intent.ACTION_PACKAGE_CHANGED &&
+                (pkg.isEmpty() || pkg == "android" || pkg == packageName ||
+                    (pkg !in listed && (packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg)) == null))
+            ) return
+            reloadHandler.removeCallbacks(appsReload)
+            reloadHandler.postDelayed(appsReload, 1500)
         }
     }
+    private val reloadHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -123,6 +94,35 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "apps" -> background(result) { listApps() }
                 "launch" -> result.success(launch(call.arguments as String))
+                // Control Center
+                "controls" -> background(result) {
+                    mapOf(
+                        "memory" to KorieControls.memoryUsed(this),
+                        "network" to KorieControls.network(this),
+                        "precise" to (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED),
+                        "dnd" to KorieControls.dndOn(this),
+                        "dndAccess" to (KorieNotifications.instance != null),
+                        "audio" to KorieControls.audioOutput(this),
+                        "sleepLeft" to KorieControls.sleepLeft(this),
+                        "canSleep" to KorieControls.canSleep(this),
+                        "sleepWay" to KorieControls.sleepWay(this),
+                    )
+                }
+                "sleepNow" -> result.success(KorieControls.sleepNow(this))
+                "askSleep" -> result.success(
+                    if (KorieControls.sleepWay(this) == "admin") start(KorieControls.adminRequest(this))
+                    else start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)),
+                )
+                "sleepTimer" -> { KorieControls.setSleepTimer(this, call.arguments as Int); result.success(true) }
+                "cleanMemory" -> background(result) { KorieControls.cleanMemory(this) }
+                "toggleDnd" -> result.success(KorieControls.toggleDnd(this))
+                "askPreciseLocation" -> {
+                    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) result.success(true)
+                    else { preciseResult = result; requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, locPerm), 10) }
+                }
+                "openSetting" -> result.success(start(Intent(call.arguments as String)))
+                "search" -> result.success(start(Intent(Intent.ACTION_ASSIST)) || start(Intent("android.search.action.GLOBAL_SEARCH")))
+                "sound" -> { KorieControls.sound(this, call.arguments as String); result.success(true) }
                 "appInfo" -> result.success(start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + call.arguments))))
                 "uninstall" -> result.success(start(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + call.arguments))))
                 "tvSettings" -> result.success(start(Intent(Settings.ACTION_SETTINGS)))
@@ -132,11 +132,6 @@ class MainActivity : FlutterActivity() {
                 "shelf" -> background(result) { shelf() }
                 "openItem" -> result.success(openItem(call.argument<String>("link") ?: "", call.argument<String>("pkg") ?: ""))
                 "openUrl" -> result.success(start(Intent(Intent.ACTION_VIEW, Uri.parse(call.arguments as String))))
-                "canReadDownloads" -> result.success(canReadDownloads())
-                "askReadDownloads" -> result.success(askReadDownloads())
-                "downloads" -> background(result) { downloads() }
-                "readFile" -> background(result) { readUri(call.arguments as String) }
-                "pendingFile" -> { result.success(pendingFile); pendingFile = null }
                 "notifAccess" -> result.success(notifAccess())
                 "askNotifAccess" -> result.success(start(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")))
                 "isDefaultHome" -> result.success(isDefaultHome())
@@ -150,8 +145,8 @@ class MainActivity : FlutterActivity() {
                 "media" -> background(result) { media() }
                 "versionCode" -> result.success(versionCode())
                 "packageInfo" -> result.success(packageInfo(call.arguments as String))
+                "timeZone" -> result.success(java.util.TimeZone.getDefault().id)
                 "wokeUp" -> result.success(wokeUp())
-                "webDirect" -> { webDirect = call.arguments as? Boolean ?: false; if (webDirect) findWebView(window.decorView)?.requestFocus(); result.success(true) }
                 "versionName" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName ?: "")
                 "installProgress" -> result.success(installProgress)
                 "installApk" -> installApk(call.arguments as String, result)
@@ -160,7 +155,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         homeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "korie/home")
-        flutterEngine.platformViewsController.registry.registerViewFactory("korie/web", KorieWebViewFactory(this, flutterEngine.dartExecutor.binaryMessenger))
+        flutterEngine.platformViewsController.registry.registerViewFactory("korie/web", KorieWebViewFactory(flutterEngine.dartExecutor.binaryMessenger))
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REMOVED)
@@ -174,59 +169,12 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         openedAsHome = intent?.hasCategory(Intent.CATEGORY_HOME) == true
-        takeFile(intent)
     }
 
     /** Home pressed while Korie is already in front: tell Flutter to go back to the dock. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) { openedAsHome = true; homeChannel?.invokeMethod("home", null) }
-        if (takeFile(intent)) channel?.invokeMethod("fileOpened", null)
-    }
-
-    private fun takeFile(i: Intent?): Boolean {
-        if (i?.action != Intent.ACTION_VIEW) return false
-        val u = i.data ?: return false
-        pendingFile = u.toString()
-        return true
-    }
-
-    // ------------------------------------------------------------------ add-on files
-
-    private fun canReadDownloads(): Boolean =
-        if (Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
-        else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-
-    private fun askReadDownloads(): Boolean {
-        if (Build.VERSION.SDK_INT >= 30) {
-            if (start(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))) return true
-            return start(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-        }
-        requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 8)
-        return true
-    }
-
-    /** The .korie files in the Download folder, newest first. */
-    private fun downloads(): List<Map<String, Any?>> {
-        val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-        val files = dir.listFiles { f -> f.isFile && f.name.lowercase(Locale.ROOT).endsWith(".korie") } ?: return emptyList()
-        return files.sortedByDescending { it.lastModified() }.map { mapOf("name" to it.name, "path" to Uri.fromFile(it).toString()) }
-    }
-
-    private fun readUri(u: String): ByteArray? {
-        val uri = Uri.parse(u)
-        val input = if (uri.scheme == "file") java.io.FileInputStream(uri.path!!) else contentResolver.openInputStream(uri)
-        return input?.use { s ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(65536)
-            var total = 0
-            while (true) {
-                val n = s.read(buf); if (n < 0) break
-                total += n; if (total > 32 shl 20) throw java.io.IOException("too big")
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        }
     }
 
     override fun onDestroy() {
@@ -271,12 +219,16 @@ class MainActivity : FlutterActivity() {
                 )
             }
         }
+        listed = seen.keys.toHashSet()
         return seen.values.toList()
     }
 
+    /** The apps Home was last given (a change to one of them, such as being disabled, reloads). */
+    @Volatile private var listed: Set<String> = emptySet()
+
     private fun launch(pkg: String): Boolean {
         val i = packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg)
-        return i != null && start(i)
+        return (i != null && start(i)).also { if (it) KorieControls.noteLaunched(this, pkg) }
     }
 
     private fun draw(d: Drawable, w: Int, h: Int): Bitmap {
@@ -334,6 +286,10 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 7) { permResult?.success(granted()); permResult = null }
         if (code == 9) { locResult?.success(locationGranted()); locResult = null }
+        if (code == 10) {
+            preciseResult?.success(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            preciseResult = null
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -546,6 +502,7 @@ class MainActivity : FlutterActivity() {
 
     private val locPerm = Manifest.permission.ACCESS_COARSE_LOCATION
     private var locResult: MethodChannel.Result? = null
+    private var preciseResult: MethodChannel.Result? = null
     private fun locationGranted() = checkSelfPermission(locPerm) == PackageManager.PERMISSION_GRANTED
     private fun askLocation(result: MethodChannel.Result) {
         if (locationGranted()) { result.success(true); return }

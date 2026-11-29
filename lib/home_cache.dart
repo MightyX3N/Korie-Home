@@ -3,16 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'addons/host.dart';
 import 'android.dart';
-import 'net.dart';
 
 /// What Home shows (the apps, and the carousel's items), loaded as soon as Korie starts and kept
 /// on the device: Home has it on screen at once, also while Who's Watching is still showing or
 /// right after the TV starts, and freshens it in the background.
-///
-/// The apps and the apps' own carousel items are the same for everyone; add-ons' items are kept
-/// per profile (each profile can be signed in as someone else).
+
 class HomeCache {
   HomeCache._();
   static final instance = HomeCache._();
@@ -23,19 +19,16 @@ class HomeCache {
   Directory? _dir;
   List<App> apps = [];
 
-  /// Korie's own cards among the apps: Korie TV and add-ons' tiles.
+  /// Korie's own cards among the apps (Store, Browser, Radio).
   List<App> extra = [];
   bool deviceGranted = false;
 
   /// Continue Watching and rows from apps (Android's Watch Next and preview channels).
   List<ShelfItem> device = [];
 
-  /// Add-ons' carousel items by profile id.
-  final Map<String, List<ShelfItem>> addons = {};
-
   final _changed = StreamController<String>.broadcast();
 
-  /// "apps", "device" or "addons:<profile id>" when that part has been freshened.
+  /// "apps" or "device" when that part has been freshened.
   Stream<String> get changes => _changed.stream;
 
   Future<void> open(Directory base) async {
@@ -60,20 +53,15 @@ class HomeCache {
       extra = read(j['extra']);
       deviceGranted = j['granted'] == true;
       device = [for (final m in (j['device'] as List? ?? const [])) if (m is Map) _item(m)];
-      final byProfile = j['addons'] as Map? ?? const {};
-      for (final e in byProfile.entries) {
-        addons['${e.key}'] = [for (final m in (e.value as List? ?? const [])) if (m is Map) _item(m)];
-      }
     } catch (_) {
       // A damaged cache is the same as none: everything is loaded fresh.
       apps = [];
       extra = [];
       device = [];
-      addons.clear();
     }
   }
 
-  /// Korie TV's card and add-ons' tiles changed.
+  /// Korie's own cards changed.
   void setExtra(List<App> e) {
     extra = e;
     _save();
@@ -122,55 +110,6 @@ class HomeCache {
     }
   }
 
-  final Map<String, Future<List<ShelfItem>>> _addons = {};
-
-  /// The add-ons' carousel items for this profile (they answer for the profile they follow).
-  Future<List<ShelfItem>> refreshAddons(String profile) =>
-      _addons[profile] ??= _loadAddons(profile).whenComplete(() => _addons.remove(profile));
-
-  Future<List<ShelfItem>> _loadAddons(String profile) async {
-    // While the add-ons are still starting they answer nothing: keep what was shown before.
-    if (!AddonHost.instance.ready) return addons[profile] ?? const [];
-    final items = await addonItems();
-    addons[profile] = items;
-    _save();
-    _changed.add('addons:$profile');
-    return items;
-  }
-
-  /// Add-ons answer "home" with up to 8 items each, each with a backdrop.
-  static Future<List<ShelfItem>> addonItems() async {
-    final host = AddonHost.instance;
-    final out = <ShelfItem>[];
-    for (final e in (await host.callAll('home')).entries) {
-      if (e.value is! List) continue;
-      final name = host.installed[e.key]?.manifest.name ?? e.key;
-      for (final raw in (e.value as List).take(8)) {
-        if (raw is! Map || raw['title'] == null) continue;
-        final it = raw.cast<String, Object?>();
-        final backdrop = '${it['backdrop'] ?? it['poster'] ?? ''}';
-        final art = backdrop.startsWith('http') ? await fetchBytes(backdrop) : null;
-        final remaining = (it['remaining'] as num?)?.toInt() ?? -1;
-        out.add(ShelfItem({
-          'kind': 'addon',
-          'key': 'addon:${e.key}:${it['id'] ?? it['title']}',
-          'app': name,
-          'title': '${it['title']}',
-          'episode': '${it['episode'] ?? it['subtitle'] ?? ''}',
-          // An episode's overview is often just its name again; then the info line says it already.
-          'overview': it['overview'] == null || it['overview'] == it['episode'] ? '' : '${it['overview']}',
-          'tag': it['year'] == null ? '' : '${it['year']}',
-          'left': remaining,
-          'progress': (it['progress'] as num?)?.toDouble() ?? -1,
-          'art': art,
-          'addon': e.key,
-          'data': it,
-        }));
-      }
-    }
-    return out;
-  }
-
   // ------------------------------------------------------------------ files
 
   Timer? _saveTimer;
@@ -210,9 +149,6 @@ class HomeCache {
         'extra': write(extra),
         'granted': deviceGranted,
         'device': [for (final i in device) _map(i, file)],
-        'addons': {
-          for (final e in addons.entries) e.key: [for (final i in e.value) _map(i, file)],
-        },
       };
       final tmp = File('${d.path}/home.json.new');
       tmp.writeAsStringSync(jsonEncode(j), flush: true);

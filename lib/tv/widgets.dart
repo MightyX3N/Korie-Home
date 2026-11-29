@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/common.dart';
-import 'library.dart';
 
 /// Korie TV's sizes, drawn on a 1280 x 720 design and scaled to the screen's height. Rows scroll
 /// sideways, so a wider screen simply shows more of each row.
@@ -119,228 +118,6 @@ class TvBackdrop extends StatelessWidget {
   );
 }
 
-/// The white edge in front of a focused card (its shadow goes behind it: see [_card]).
-BoxDecoration _lit(TvGeo g, double radius) => BoxDecoration(
-  borderRadius: BorderRadius.circular(radius),
-  border: Border.all(color: const Color(0xE6FFFFFF), width: g.dp(2)),
-);
-
-/// A card's own background, with a shadow under it while it has the focus.
-BoxDecoration _card(TvGeo g, double radius, bool focused, {Gradient? gradient}) => BoxDecoration(
-  color: gradient == null ? const Color(0xFF26262C) : null,
-  gradient: gradient,
-  borderRadius: BorderRadius.circular(radius),
-  boxShadow: focused ? [BoxShadow(color: const Color(0x99000000), blurRadius: g.dp(30), offset: Offset(0, g.dp(14)))] : null,
-);
-
-/// A tall poster with its genre inside, as in Apple's TV app.
-class PosterCard extends StatelessWidget {
-  const PosterCard({super.key, required this.item, required this.g, required this.onTap, this.onHold, this.onFocus, this.focusNode, this.autofocus = false});
-  final TvItem item;
-  final TvGeo g;
-  final VoidCallback onTap;
-  final VoidCallback? onHold;
-  final ValueChanged<bool>? onFocus;
-  final FocusNode? focusNode;
-  final bool autofocus;
-
-  @override
-  Widget build(BuildContext context) {
-    final w = g.posterW, h = g.posterH, r = g.dp(16);
-
-    return HoldFocusable(
-      onTap: onTap,
-      onHold: onHold,
-      onFocus: onFocus,
-      focusNode: focusNode,
-      autofocus: autofocus,
-      builder: (context, f) => AnimatedScale(
-        scale: f ? 1.09 : 1,
-        duration: const Duration(milliseconds: 160),
-        child: Container(
-          width: w,
-          height: h,
-          foregroundDecoration: f ? _lit(g, r) : null,
-          decoration: _card(g, r, f),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              TvImage(
-                item.poster,
-                width: w,
-                height: h,
-                fallback: Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(g.dp(12)),
-                    child: Text(item.title, textAlign: TextAlign.center, maxLines: 4, overflow: TextOverflow.ellipsis, style: tx(g.dp(17), w: FontWeight.w700)),
-                  ),
-                ),
-              ),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x00000000), Color(0xB3000000)], stops: [0.7, 1]),
-                ),
-              ),
-              // The name, as on every poster (with no picture it is already in the middle).
-              if (item.title.isNotEmpty && item.poster.isNotEmpty)
-                Positioned(
-                  left: g.dp(8),
-                  right: g.dp(8),
-                  bottom: g.dp(10),
-                  child: Text(item.title, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(13), w: FontWeight.w600, opacity: 0.95)),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A wide card: Continue Watching (with progress and time left) and More Like This.
-class WideCard extends StatelessWidget {
-  const WideCard({super.key, required this.item, required this.g, required this.onTap, this.onHold, this.onFocus, this.focusNode, this.autofocus = false});
-  final TvItem item;
-  final TvGeo g;
-  final VoidCallback onTap;
-  final VoidCallback? onHold;
-  final ValueChanged<bool>? onFocus;
-  final FocusNode? focusNode;
-  final bool autofocus;
-
-  String get line {
-    // "S2 E5 · 32m": the episode's number (not its name) and the time left.
-    final ep = item.episode.split(' · ').first;
-    final number = RegExp(r'^S\d+ ?E\d+$').hasMatch(ep) ? ep : '';
-    if (item.remaining > 0) return [if (number.isNotEmpty) number, duration(item.remaining)].join(' · ');
-    if (number.isNotEmpty) return number;
-    if (item.runtime > 0) return duration(item.runtime);
-    if (item.isSeries) return 'Series';
-    return item.year;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final w = g.wideW, h = g.wideH, r = g.dp(14);
-    final p = item.progress;
-    return HoldFocusable(
-      onTap: onTap,
-      onHold: onHold,
-      onFocus: onFocus,
-      focusNode: focusNode,
-      autofocus: autofocus,
-      builder: (context, f) => AnimatedScale(
-        scale: f ? 1.08 : 1,
-        duration: const Duration(milliseconds: 160),
-        child: Container(
-          width: w,
-          height: h,
-          foregroundDecoration: f ? _lit(g, r) : null,
-          decoration: _card(g, r, f),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              TvImage(item.wide, width: w, height: h),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x00000000), Color(0xD1000000)], stops: [0.3, 1]),
-                ),
-              ),
-              Positioned(
-                left: g.dp(12),
-                right: g.dp(12),
-                bottom: g.dp(32),
-                child: Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tx(g.dp(15), w: FontWeight.w800, spacing: -g.dp(0.15)).copyWith(shadows: const [Shadow(color: Color(0x99000000), blurRadius: 6)]),
-                ),
-              ),
-              Positioned(
-                left: g.dp(12),
-                right: g.dp(12),
-                bottom: g.dp(10),
-                child: Row(
-                  children: [
-                    Icon(Icons.play_arrow_rounded, size: g.dp(14), color: Colors.white),
-                    SizedBox(width: g.dp(5)),
-                    if (p >= 0) ...[
-                      Container(
-                        width: g.dp(36),
-                        height: g.dp(4),
-                        decoration: BoxDecoration(color: const Color(0x59FFFFFF), borderRadius: BorderRadius.circular(g.dp(2))),
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: p.clamp(0.04, 1.0),
-                          child: Container(decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(g.dp(2)))),
-                        ),
-                      ),
-                      SizedBox(width: g.dp(7)),
-                    ],
-                    Expanded(child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(13), w: FontWeight.w600, opacity: 0.9))),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A logo (a radio station, a channel) on a square, its name under it.
-class SquareCard extends StatelessWidget {
-  const SquareCard({super.key, required this.item, required this.g, required this.onTap, this.onFocus, this.focusNode});
-  final TvItem item;
-  final TvGeo g;
-  final VoidCallback onTap;
-  final ValueChanged<bool>? onFocus;
-  final FocusNode? focusNode;
-  @override
-  Widget build(BuildContext context) {
-    final w = g.squareW, r = g.dp(18);
-    final letter = item.title.isEmpty ? '?' : item.title.characters.first.toUpperCase();
-    return HoldFocusable(
-      onTap: onTap,
-      onHold: null,
-      onFocus: onFocus,
-      focusNode: focusNode,
-      builder: (context, f) => SizedBox(
-        width: w,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AnimatedScale(
-              scale: f ? 1.08 : 1,
-              duration: const Duration(milliseconds: 160),
-              child: Container(
-                width: w,
-                height: w,
-                padding: EdgeInsets.all(g.dp(18)),
-                foregroundDecoration: f ? _lit(g, r) : null,
-                decoration: _card(g, r, f, gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF34343C), Color(0xFF232328)])),
-                child: TvImage(
-                  item.poster,
-                  width: w - g.dp(36),
-                  height: w - g.dp(36),
-                  fit: BoxFit.contain,
-                  fallback: Center(child: Text(letter, style: tx(g.dp(48), w: FontWeight.w800, opacity: 0.8))),
-                ),
-              ),
-            ),
-            SizedBox(height: g.dp(10)),
-            Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tx(g.dp(15), w: FontWeight.w600, opacity: f ? 1 : 0.85)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// A button on a featured picture or a title's page: white when focused, glass otherwise.
 class TvPill extends StatelessWidget {
   const TvPill({super.key, required this.g, required this.label, required this.onTap, this.icon, this.sub, this.focusNode, this.autofocus = false, this.onFocus});
@@ -361,10 +138,12 @@ class TvPill extends StatelessWidget {
     onFocus: onFocus,
     builder: (context, f) {
       final c = f ? const Color(0xFF111114) : Colors.white;
-      return AnimatedScale(
+      return Lift(
         scale: f ? 1.06 : 1,
         duration: const Duration(milliseconds: 150),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
           height: g.dp(50),
           padding: EdgeInsets.only(left: g.dp(icon == null ? 26 : 22), right: g.dp(26)),
           decoration: BoxDecoration(
@@ -397,10 +176,12 @@ class TvRound extends StatelessWidget {
   Widget build(BuildContext context) => Focusable(
     onTap: onTap,
     onFocus: onFocus,
-    builder: (context, f) => AnimatedScale(
+    builder: (context, f) => Lift(
       scale: f ? 1.1 : 1,
       duration: const Duration(milliseconds: 150),
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
         width: g.dp(50),
         height: g.dp(50),
         decoration: BoxDecoration(

@@ -15,10 +15,9 @@ void main() {
     final banner = Uint8List.fromList(List.generate(5000, (i) => i % 251));
     final art = Uint8List.fromList(List.generate(9000, (i) => i % 13));
     a.apps = [App(id: 'com.netflix.ninja', label: 'Netflix', banner: banner, color: 0xFF000000), App(id: 'org.jellyfin', label: 'Jellyfin', system: true)];
-    a.setExtra([App(id: 'korie.tv', label: 'Korie TV', system: true)]);
+    a.setExtra([App(id: 'korie.radio', label: 'Radio', system: true)]);
     a.deviceGranted = true;
     a.device = [ShelfItem({'kind': 'continue', 'key': 'wn|x|1', 'pkg': 'com.netflix.ninja', 'app': 'Netflix', 'title': 'Dark', 'left': 12, 'progress': 0.4, 'art': art})];
-    a.addons['p1'] = [ShelfItem({'kind': 'addon', 'key': 'addon:jellyfin:s-bb', 'app': 'Jellyfin', 'title': 'Breaking Bad', 'art': art, 'addon': 'jellyfin', 'data': {'id': 's-bb', 'type': 'series'}})];
     a.flush();
 
     final b = HomeCache.forTest();
@@ -26,19 +25,16 @@ void main() {
     expect(b.apps.map((x) => x.label), ['Netflix', 'Jellyfin']);
     expect(b.apps.first.banner, banner);
     expect(b.apps.last.system, true);
-    expect(b.extra.single.id, 'korie.tv');
+    expect(b.extra.single.id, 'korie.radio');
     expect(b.deviceGranted, true);
     expect(b.device.single.title, 'Dark');
     expect(b.device.single.isContinue, true);
     expect(b.device.single.left, 12);
     expect(b.device.single.art, art);
-    final bb = b.addons['p1']!.single;
-    expect([bb.title, bb.addon, bb.data?['id']], ['Breaking Bad', 'jellyfin', 's-bb']);
     // The same picture twice is one file; old pictures are removed.
     expect(dir.listSync(recursive: true).where((f) => f.path.endsWith('.bin')).length, 2);
     b.apps = [];
     b.device = [];
-    b.addons.clear();
     b.flush();
     expect(dir.listSync(recursive: true).where((f) => f.path.endsWith('.bin')), isEmpty);
   });

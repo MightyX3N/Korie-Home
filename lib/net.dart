@@ -25,3 +25,33 @@ Future<Uint8List?> fetchBytes(String url) async {
     c.close();
   }
 }
+
+/// Downloads [url] (the update list, the Store's list, Radio's stations). Throws when it can't.
+Future<Uint8List> download(String url, {Duration timeout = const Duration(seconds: 20)}) async {
+  final c = HttpClient()
+    ..findProxy = HttpClient.findProxyFromEnvironment
+    ..connectionTimeout = timeout;
+  try {
+    final rq = await c.getUrl(Uri.parse(url)).timeout(timeout);
+    final rs = await rq.close().timeout(timeout);
+    if (rs.statusCode != 200) throw HttpException('$url answered ${rs.statusCode}');
+    final b = BytesBuilder(copy: false);
+    await for (final chunk in rs.timeout(const Duration(seconds: 30))) {
+      b.add(chunk);
+    }
+    return b.takeBytes();
+  } finally {
+    c.close();
+  }
+}
+
+/// "2.10" > "2.9": compares version numbers part by part.
+int compareVersions(String a, String b) {
+  final pa = a.split('.'), pb = b.split('.');
+  for (var i = 0; i < pa.length || i < pb.length; i++) {
+    final x = i < pa.length ? int.tryParse(pa[i]) ?? 0 : 0;
+    final y = i < pb.length ? int.tryParse(pb[i]) ?? 0 : 0;
+    if (x != y) return x.compareTo(y);
+  }
+  return 0;
+}

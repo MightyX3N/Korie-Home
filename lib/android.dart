@@ -1,5 +1,4 @@
 import 'dart:io' show Platform;
-import 'dart:typed_data';
 
 import 'dart:async';
 
@@ -65,7 +64,7 @@ class Android {
   static final _listeners = <String, void Function()>{};
   static final _extra = <String, List<void Function()>>{};
 
-  /// Android tells Flutter things: 'appsChanged', 'fileOpened'.
+  /// Android tells Flutter things: 'appsChanged'.
   static void listen(String event, void Function() f) {
     if (!on) return;
     _listeners[event] = f;
@@ -122,16 +121,32 @@ class Android {
   }
 
   static Future<bool> openUrl(String url) async => on && (await _ch.invokeMethod<bool>('openUrl', url) ?? false);
-  static Future<bool> canReadDownloads() async => on && (await _ch.invokeMethod<bool>('canReadDownloads') ?? false);
-  static Future<void> askReadDownloads() async => on ? await _ch.invokeMethod('askReadDownloads') : null;
-  static Future<List<({String name, String path})>> downloads() async {
-    if (!on) return const [];
-    final l = await _ch.invokeMethod<List>('downloads') ?? const [];
-    return [for (final m in l.cast<Map>()) (name: '${m['name']}', path: '${m['path']}')];
-  }
 
-  static Future<Uint8List?> readFile(String uri) async => on ? await _ch.invokeMethod<Uint8List>('readFile', uri) : null;
-  static Future<String?> pendingFile() async => on ? await _ch.invokeMethod<String>('pendingFile') : null;
+  // ------------------------------------------------------------------ Control Center
+
+  /// What Control Center shows: memory (0 to 1 used), network, precise (may Korie read the
+  /// Wi-Fi name), dnd, dndAccess, audio, sleepLeft (minutes), canSleep, sleepWay
+  /// ("admin", "accessibility" or "none").
+  static Future<Map<String, Object?>> controls() async =>
+      on ? ((await _ch.invokeMethod<Map>('controls'))?.cast<String, Object?>() ?? const {}) : const {};
+  static Future<bool> sleepNow() async => on && (await _ch.invokeMethod<bool>('sleepNow') ?? false);
+  static Future<bool> askSleep() async => on && (await _ch.invokeMethod<bool>('askSleep') ?? false);
+  static Future<void> sleepTimer(int minutes) async => on ? await _ch.invokeMethod('sleepTimer', minutes) : null;
+
+  /// Closes the apps opened from Korie since the last time: {apps, freed (MB)}.
+  static Future<Map<String, Object?>> cleanMemory() async =>
+      on ? ((await _ch.invokeMethod<Map>('cleanMemory'))?.cast<String, Object?>() ?? const {}) : const {};
+
+  /// False when Korie has no notification access, which Android needs for it.
+  static Future<bool> toggleDnd() async => on && (await _ch.invokeMethod<bool>('toggleDnd') ?? false);
+  static Future<bool> askPreciseLocation() async => on && (await _ch.invokeMethod<bool>('askPreciseLocation') ?? false);
+
+  /// Opens one of Android's settings screens by its action ("android.settings.WIFI_SETTINGS").
+  static Future<bool> openSetting(String action) async => on && (await _ch.invokeMethod<bool>('openSetting', action) ?? false);
+  static Future<bool> search() async => on && (await _ch.invokeMethod<bool>('search') ?? false);
+
+  /// Android's own navigation sound: "up", "down", "left", "right" or "select".
+  static Future<void> sound(String kind) async => on ? await _ch.invokeMethod('sound', kind) : null;
 
   static Future<bool> notifAccess() async => on && (await _ch.invokeMethod<bool>('notifAccess') ?? false);
   static Future<bool> askNotifAccess() async => on && (await _ch.invokeMethod<bool>('askNotifAccess') ?? false);
@@ -171,10 +186,11 @@ class Android {
     return (code: (m['code'] as num?)?.toInt() ?? 0, name: '${m['name'] ?? ''}');
   }
 
+  /// The TV's time zone ("Europe/Copenhagen"), or '' when not known.
+  static Future<String> timeZone() async => on ? (await _ch.invokeMethod<String>('timeZone') ?? '') : '';
+
   static Future<int> versionCode() async => on ? (await _ch.invokeMethod<int>('versionCode') ?? 0) : 0;
 
-  /// A full-screen page gets every key and the controller itself (only the remote's Back stays Korie's).
-  static Future<void> webDirect(bool on_) async => on ? await _ch.invokeMethod('webDirect', on_) : null;
 
   /// Whether the TV has slept or restarted since this was last asked (then Who's Watching shows).
   static Future<bool> wokeUp() async => on && (await _ch.invokeMethod<bool>('wokeUp') ?? false);

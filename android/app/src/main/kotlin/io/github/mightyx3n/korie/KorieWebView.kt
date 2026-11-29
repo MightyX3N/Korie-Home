@@ -24,43 +24,9 @@ import io.flutter.plugin.platform.PlatformViewFactory
  * A page whose renderer crashes (out of memory on a small TV, say) is opened again instead of
  * taking all of Korie down, which is what WebView does when no one handles it; if it crashes
  * again within a minute it is left closed.
- *
- * A page left with the remote's Home button keeps running in the background ("park" before the
- * view goes, with a key); a new view made with "resume" = that key takes the same page back, as
- * it is, without loading it again. "korie/web" "close" with the key ends a page in the background.
+
  */
-class KorieWebViewFactory(private val activity: android.app.Activity, private val messenger: BinaryMessenger) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
-    init {
-        MethodChannel(messenger, "korie/web").setMethodCallHandler { call, result ->
-            when (call.method) {
-                "close" -> { KorieWebView.parked.remove(call.arguments as String)?.destroy(); result.success(true) }
-                // A full-screen page: a plain web view laid over Korie, as a browser shows it
-                // (no copy of every frame through Flutter, which a game stream cannot afford).
-                // Its channel is "korie/web/full", like any other page's.
-                "fullOpen" -> {
-                    closeFull()
-                    val a = call.arguments as? Map<*, *> ?: emptyMap<String, Any?>()
-                    val v = KorieWebView(activity, MethodChannel(messenger, "korie/web/full"), a)
-                    activity.findViewById<android.view.ViewGroup>(android.R.id.content)
-                        .addView(v.view, android.view.ViewGroup.LayoutParams(-1, -1))
-                    KorieWebView.full = v
-                    v.web().requestFocus()
-                    (a["hint"] as? String)?.let { if (it.isNotEmpty()) android.widget.Toast.makeText(activity, it, android.widget.Toast.LENGTH_LONG).show() }
-                    result.success(true)
-                }
-                "fullClose" -> { closeFull(); result.success(true) }
-                else -> result.notImplemented()
-            }
-        }
-    }
-
-    private fun closeFull() {
-        val v = KorieWebView.full ?: return
-        KorieWebView.full = null
-        (v.view.parent as? android.view.ViewGroup)?.removeView(v.view)
-        v.dispose()
-    }
-
+class KorieWebViewFactory(private val messenger: BinaryMessenger) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
         val a = args as? Map<*, *> ?: emptyMap<String, Any?>()
         return KorieWebView(context, MethodChannel(messenger, "korie/web/$viewId"), a)
@@ -71,20 +37,11 @@ class KorieWebViewFactory(private val activity: android.app.Activity, private va
 class KorieWebView(private val context: Context, private val channel: MethodChannel, args: Map<*, *>) : PlatformView {
     private val frame = android.widget.FrameLayout(context)
     private var lastCrash = 0L
-    private var parkAs: String? = null
-    private var web: WebView = (args["resume"] as? String)?.let { parked.remove(it) }?.also { configure(it) } ?: make()
-
-    companion object {
-        /** Pages running in the background, by key. */
-        val parked = HashMap<String, WebView>()
-
-        /** The full-screen page on screen now, if any (keys and the controller go to it). */
-        var full: KorieWebView? = null
-    }
+    private var web: WebView = make()
 
     init {
         frame.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
-        if (args["resume"] == null || web.url == null) (args["url"] as? String)?.let { if (it.isNotEmpty()) web.loadUrl(it) }
+        (args["url"] as? String)?.let { if (it.isNotEmpty()) web.loadUrl(it) }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "load" -> { web.loadUrl(call.arguments as String); result.success(true) }
@@ -95,7 +52,6 @@ class KorieWebView(private val context: Context, private val channel: MethodChan
                 "scrollY" -> result.success(web.scrollY)
                 "focus" -> { web.requestFocus(); result.success(true) }
                 "picture" -> picture(result)
-                "park" -> { parkAs = call.arguments as String; result.success(true) }
                 else -> result.notImplemented()
             }
         }
@@ -103,7 +59,7 @@ class KorieWebView(private val context: Context, private val channel: MethodChan
 
     private fun make(): WebView = WebView(context).also { configure(it) }
 
-    /** Settings and the clients that report to this view's channel (again for a resumed page). */
+    /** Settings and the clients that report to this view's channel. */
     private fun configure(w: WebView) = w.apply {
         isFocusable = true
         isFocusableInTouchMode = true
@@ -173,17 +129,8 @@ class KorieWebView(private val context: Context, private val channel: MethodChan
 
     override fun getView(): View = frame
 
-    fun web(): WebView = web
-
     override fun dispose() {
         channel.setMethodCallHandler(null)
-        val key = parkAs
-        if (key != null) {
-            frame.removeView(web)
-            parked.remove(key)?.destroy()
-            parked[key] = web
-            return
-        }
         web.stopLoading()
         web.destroy()
     }

@@ -11,18 +11,9 @@ class SetupRow {
   final bool check, enabled;
   final Widget? leading;
   final List<({String label, Color color})> chips;
-
-  /// A row an add-on described: {id, title, sub, value, check}.
-  static SetupRow fromAddon(Map m) => SetupRow(
-    '${m['id'] ?? m['title']}',
-    '${m['title'] ?? ''}',
-    sub: m['sub'] == null ? null : '${m['sub']}',
-    value: m['value'] == null ? null : '${m['value']}',
-    check: m['check'] == true,
-  );
 }
 
-/// The look of every setup page (Korie's own and those add-ons add): a big title, a line under
+/// The look of every setup page: a big title, a line under
 /// it, rounded rows in the middle (the focused one white), and the page dots at the bottom.
 /// Remote: Up/Down/OK with Flutter's own focus; Back goes back a page.
 class SetupPage extends StatelessWidget {

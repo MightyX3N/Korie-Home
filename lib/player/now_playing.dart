@@ -1,13 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../addons/host.dart';
 import '../tv/widgets.dart';
 import '../ui/common.dart';
 import 'player.dart';
-import 'playlists.dart';
 
-/// Now Playing (OK on the island while sound plays): the station or song large, pause/play,
-/// Stop, Add to Playlist. Back goes back and the sound keeps playing.
+/// Now Playing (OK on the island while sound plays): the station large, pause/play and Stop.
+/// Back goes back and the sound keeps playing.
 class NowPlaying extends StatefulWidget {
   const NowPlaying({super.key});
   @override
@@ -33,7 +31,6 @@ class _NowPlayingState extends State<NowPlaying> {
     if (!mounted) return;
     // Stopped (held OK on the island, or it ended): nothing to show.
     if (a.now == null) {
-      // Only this page: a video may already be opening above it.
       final route = ModalRoute.of(context);
       if (route == null) return;
       if (route.isCurrent) {
@@ -48,23 +45,13 @@ class _NowPlayingState extends State<NowPlaying> {
 
   static const _colors = [Color(0xFF95E34C), Color(0xFFE8564F), Color(0xFFE6C24E), Color(0xFF4FE07E), Color(0xFF4FD3E6), Color(0xFF5562E6), Color(0xFFD46BE0)];
 
-  /// "DR P3" → P3, "Nova" → N: as the radio tiles show it.
-  static String letters(String name) {
-    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return '?';
-    final last = words.last;
-    if (last.length <= 3 && RegExp(r'\d').hasMatch(last)) return last.toUpperCase();
-    return words.take(2).map((w) => w[0]).join().toUpperCase();
-  }
-
   @override
   Widget build(BuildContext context) {
     final r = a.now;
     if (r == null) return const ColoredBox(color: Colors.black);
-    final e = a.entry;
-    final image = r.image.isNotEmpty ? r.image : (e?.image ?? '');
+    final image = r.image;
     final color = _colors[r.title.hashCode.abs() % _colors.length];
-    final source = AddonHost.instance.installed[r.addon]?.manifest.name ?? '';
+    final source = r.source;
     return Material(
       color: const Color(0xFF0D0F0B),
       child: LayoutBuilder(
@@ -100,7 +87,7 @@ class _NowPlayingState extends State<NowPlaying> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text([if (source.isNotEmpty) source.toUpperCase(), if (a.buffering) 'LOADING' else if (a.duration <= 0) 'LIVE'].join(' · '), style: tx(g.dp(15), w: FontWeight.w700, opacity: 0.65)),
+                        Text([if (source.isNotEmpty) source.toUpperCase(), if (a.buffering) 'LOADING' else 'LIVE'].join(' · '), style: tx(g.dp(15), w: FontWeight.w700, opacity: 0.65)),
                         SizedBox(height: g.dp(10)),
                         Text(r.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: tx(g.dp(48), w: FontWeight.w800, spacing: -g.dp(1))),
                         if (r.subtitle.isNotEmpty) ...[
@@ -113,14 +100,6 @@ class _NowPlayingState extends State<NowPlaying> {
                             _round(g, a.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, a.toggle, size: 72, autofocus: true),
                             SizedBox(width: g.dp(16)),
                             _round(g, Icons.stop_rounded, () => a.stop(), size: 56),
-                            if (PlayQueue.instance.following != null) ...[
-                              SizedBox(width: g.dp(16)),
-                              TvPill(g: g, label: 'Next', icon: Icons.skip_next_rounded, onTap: () => PlayQueue.instance.next()),
-                            ],
-                            if (e != null) ...[
-                              SizedBox(width: g.dp(24)),
-                              TvPill(g: g, label: 'Add to Playlist', icon: Icons.playlist_add_rounded, onTap: () => addToPlaylist(context, e)),
-                            ],
                           ],
                         ),
                       ],
@@ -144,7 +123,7 @@ class _NowPlayingState extends State<NowPlaying> {
   Widget _letters(TvGeo g, String title, Color color) => Container(
     color: color,
     alignment: Alignment.center,
-    child: Text(letters(title), style: tx(g.dp(120), w: FontWeight.w800, color: const Color(0xFF111111))),
+    child: Text(NowPlayingLetters.of(title), style: tx(g.dp(120), w: FontWeight.w800, color: const Color(0xFF111111))),
   );
 
   Widget _round(TvGeo g, IconData icon, VoidCallback onTap, {double size = 56, bool autofocus = false}) => Focusable(
@@ -165,4 +144,21 @@ class _NowPlayingState extends State<NowPlaying> {
       ),
     ),
   );
+}
+
+/// A station's letters when it has no logo: "DR P3" → P3, "Nova" → N.
+class NowPlayingLetters {
+  static String of(String name) {
+    final words = name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return '?';
+    // A short word with a number names the station: "DR P8 JAZZ" is P8, "Radio 1" is 1.
+    for (final w in words.skip(1)) {
+      if (w.length <= 3 && RegExp(r'\d').hasMatch(w)) return w.toUpperCase();
+    }
+    if (words.length > 1 && words.first.length <= 3 && words.first == words.first.toUpperCase()) {
+      // "DR Klassisk": skip the network's short name.
+      return words[1].substring(0, words[1].length < 2 ? words[1].length : 2).toUpperCase();
+    }
+    return words.take(2).map((w) => w[0]).join().toUpperCase();
+  }
 }

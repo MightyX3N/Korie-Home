@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'android.dart';
+import 'ui/motion.dart';
 
 class Profile {
   Profile(this.id, this.name, this.color, {this.pin, Map<String, Map<String, Object?>>? links}) : links = links ?? {};
@@ -40,9 +41,9 @@ class Store extends ChangeNotifier {
   static const maxProfiles = 8;
   static const settingsId = 'korie.settings';
   static const folderId = 'korie.folder';
-  static const tvId = 'korie.tv';
   static const browserId = 'korie.browser';
   static const storeId = 'korie.store';
+  static const radioId = 'korie.radio';
 
   static Future<Store> open() async {
     final s = Store._(await SharedPreferences.getInstance());
@@ -195,17 +196,18 @@ class Store extends ChangeNotifier {
 
   Profile? get startProfile => profiles.where((p) => p.id == startAs).firstOrNull;
 
-  /// Pages left running in the background (the remote's Home on a full-screen page): closed after
-  /// this many minutes unused (0: never), and at most this many kept (the oldest closes first).
-  int get backgroundClose => _p.getInt('bg.close') ?? 15;
-  void setBackgroundClose(int minutes) {
-    _p.setInt('bg.close', minutes);
+  /// Motion (Control Center): 0 Full, 1 Reduced, 2 Off. For the whole TV, not each profile.
+  int get motion => _p.getInt('motion') ?? 0;
+  void setMotion(int level) {
+    _p.setInt('motion', level);
+    Motion.level = level;
     notifyListeners();
   }
 
-  int get backgroundMax => _p.getInt('bg.max') ?? 2;
-  void setBackgroundMax(int n) {
-    _p.setInt('bg.max', n);
+  /// Android's navigation sounds when the focus moves and OK is pressed (Control Center).
+  bool get sounds => _p.getBool('sounds') ?? true;
+  void setSounds(bool on) {
+    _p.setBool('sounds', on);
     notifyListeners();
   }
 
@@ -250,7 +252,8 @@ class Store extends ChangeNotifier {
   /// The apps in Home order for this profile: saved order first, new apps at the end.
   List<String> order(List<App> apps) {
     final ids = apps.map((a) => a.id).toSet();
-    final saved = (_p.getStringList(_k('order')) ?? const []).where(ids.contains).toList();
+    // The Radio add-on's tile (Korie up to 2.14) is Korie's own Radio card now, in the same place.
+    final saved = [for (final id in _p.getStringList(_k('order')) ?? const <String>[]) id == 'addon:radio' ? radioId : id].where(ids.contains).toList();
     final rest = apps.where((a) => !saved.contains(a.id)).toList()..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
     // The Store starts as the first app in the dock; the user can move it anywhere after that.
     final tv = rest.any((a) => a.id == storeId) && !_p.containsKey(_k('order.store')) ? [storeId] : const <String>[];

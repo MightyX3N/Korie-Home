@@ -1,9 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../geo.dart';
-import '../addons/host.dart';
 import '../store.dart';
-import '../ui/ask.dart';
 import 'signin.dart';
 import '../ui/common.dart';
 import '../ui/menu.dart';
@@ -75,13 +73,15 @@ class _ProfilesState extends State<Profiles> {
                 builder: (context, f) => Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AnimatedScale(
+                    Lift(
                       scale: f ? 1.12 : 1,
                       duration: const Duration(milliseconds: 150),
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          Container(
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               boxShadow: f
@@ -178,25 +178,6 @@ class _ProfilesState extends State<Profiles> {
   Future<bool> _pinOk(Profile p) async =>
       p.pin == null || await Navigator.of(context).push<bool>(fadeRoute(PinPad(profile: p, check: p.pin))) == true;
 
-  /// Which user of an add-on (a Jellyfin user, say) this profile is.
-  Future<void> _link(Profile p, InstalledAddon a) async {
-    final users = await AddonHost.instance.call(a.id, 'users');
-    if (!mounted) return;
-    final list = [for (final u in (users is List ? users : const [])) if (u is Map && u['name'] != null) u.cast<String, Object?>()];
-    if (list.isEmpty) {
-      await askChoice(context, title: a.manifest.name, message: '${a.manifest.name} gives no users. Set it up in Settings → Add-ons first.', choices: const ['OK']);
-      return;
-    }
-    final i = await askChoice(
-      context,
-      title: '${p.name} in ${a.manifest.name}',
-      choices: [for (final u in list) '${u['name']}', 'Nobody'],
-      selected: list.indexWhere((u) => u['id'] == p.links[a.id]?['id']),
-    );
-    if (i == null) return;
-    store.setLink(p, a.id, i < list.length ? list[i] : null);
-  }
-
   void _profileMenu(Profile p, Geo g) {
     showOptions(
       context,
@@ -217,8 +198,6 @@ class _ProfilesState extends State<Profiles> {
             store.setPin(p, null);
           }
         }),
-        for (final a in AddonHost.instance.handlersOf('users'))
-          MenuItem('${a.manifest.name}: ${p.links[a.id]?['name'] ?? 'not linked'}', () => _link(p, a)),
         if (store.profiles.length > 1)
           MenuItem('Delete', () async {
             if (await _pinOk(p)) store.deleteProfile(p);
