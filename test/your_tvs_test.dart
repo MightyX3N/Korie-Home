@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class FakeTv implements TvLink {
   bool paired = false, installed = false, allowed = false;
   final calls = <String>[];
+  int shells = 0;
 
   @override
   Future<List<Map<String, Object?>>> discover({int seconds = 4}) async => [
@@ -29,6 +30,7 @@ class FakeTv implements TvLink {
 
   @override
   Future<String> shell(String target, String command) async {
+    shells++;
     if (!paired) throw HelperError('device does not trust this key over TLS; authorise it over USB or run `adb pair`');
     if (command.contains('echo "model=')) {
       final k = 'io.github.mightyx3n.korie';
@@ -88,16 +90,19 @@ void main() {
 
     // This TV's own announcement is not listed as another TV.
     expect(tvs.list.map((x) => x.host), ['192.168.1.40']);
-    expect(find.text('Waiting to pair'), findsOneWidget);
-    expect(find.text('192.168.1.40 · Not paired yet'), findsOneWidget);
-    expect(find.text('Set Up: pair, then install Korie and allow everything'), findsOneWidget);
+    // Found, not connected: nothing has been asked of that TV yet.
+    expect(tv.calls, isEmpty);
+    expect(tv.shells, 0);
+    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.text('192.168.1.40 · On this network'), findsOneWidget);
+    expect(find.text('Connect: that TV asks to allow debugging once'), findsOneWidget);
     expect(focused(), '192.168.1.40');
     expect(await press(LogicalKeyboardKey.arrowDown), 'This TV');
     expect(await press(LogicalKeyboardKey.arrowDown), 'Add a TV by its address');
     expect(await press(LogicalKeyboardKey.arrowUp), 'This TV');
     expect(await press(LogicalKeyboardKey.arrowUp), '192.168.1.40');
 
-    // OK: the keypad, for the other TV's code.
+    // OK: Korie connects; that TV needs pairing, so the keypad opens for its code.
     expect(await press(LogicalKeyboardKey.select), '1');
     expect(find.text('Type the code the other TV shows'), findsOneWidget);
     Future<void> type(String digit) async {

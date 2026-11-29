@@ -1,5 +1,6 @@
 // Korie desktop › Your TVs (mockup 7): each state of a TV card, and pairing.
 import 'package:flutter_test/flutter_test.dart';
+import 'package:korie/desktop/helper.dart';
 import 'package:korie/desktop/tvs.dart';
 import 'package:korie/desktop/your_tvs.dart';
 import 'package:material_ui/material_ui.dart';
@@ -45,7 +46,9 @@ void main() {
     tvs.latest = {'version': '2.17', 'code': 41};
     tvs.notifyListeners();
     await t.pumpAndSettle();
-    expect(find.text('Update Korie'), findsOneWidget); // the TV needing setup shows Allow Everything first
+    // An older Korie is updated first (then everything is allowed), on both TVs.
+    expect(find.text('Update Korie'), findsNWidgets(2));
+    expect(find.text('Allow Everything'), findsNothing);
   });
 
   testWidgets('a TV that needs pairing: the code panel, and Pair before the TV is found', (t) async {
@@ -78,4 +81,74 @@ void main() {
     expect(v['name'], 'Living Room');
     expect(v['sdk'], '30');
   });
+
+  testWidgets('TVs found on the network are not contacted until Connect', (t) async {
+    final link = _Link();
+    SharedPreferences.setMockInitialValues({});
+    final tvs = Tvs(link: link)
+      ..fetchLatest = false
+      ..scanNetwork = false;
+    await t.runAsync(tvs.start);
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+    addTearDown(tvs.dispose);
+    expect(tvs.list.single.state, TvState.found);
+    expect(link.shells, 0);
+    t.view.physicalSize = const Size(1280, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(KorieDesktop(tvs: tvs));
+    await t.pumpAndSettle();
+    expect(find.text('Not connected'), findsOneWidget);
+    expect(find.text('Found on the network · 192.168.1.89'), findsOneWidget);
+    await t.runAsync(() async {
+      await t.tap(find.text('Connect'));
+      await Future.delayed(const Duration(milliseconds: 100));
+    });
+    await t.pumpAndSettle();
+    expect(link.shells, 1);
+    expect(find.text('Living Room'), findsOneWidget);
+    // Discovery again: a working TV is not checked again by itself.
+    await t.runAsync(() => tvs.connect(tvs.list.single));
+    final before = link.shells;
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+    expect(link.shells, before);
+  });
+
+  test('Allow Everything says what Android refused, and why', () async {
+    final link = _Link()..refuse = true;
+    final tvs = Tvs(link: link)..fetchLatest = false;
+    final tv = Tv('192.168.1.89')..port = 5555;
+    tvs.list.add(tv);
+    await tvs.connect(tv);
+    await tvs.allowEverything(tv);
+    expect(tv.missing, 1);
+    expect(tv.problem, contains('Android said no to Protected settings.'));
+    expect(tv.problem, contains('has not requested permission'));
+  });
+}
+
+class _Link implements TvLink {
+  int shells = 0;
+  bool refuse = false;
+  @override
+  Future<List<Map<String, Object?>>> discover({int seconds = 4}) async => [
+        {'kind': 'connect', 'host': '192.168.1.89', 'port': 41000},
+      ];
+  @override
+  Future<void> pair(String target, String code) async {}
+  @override
+  Future<String> shell(String target, String command) async {
+    shells++;
+    const k = 'io.github.mightyx3n.korie';
+    if (command.contains('pm grant $k android.permission.WRITE_SECURE_SETTINGS')) {
+      return 'Exception occurred: java.lang.SecurityException: Package $k has not requested permission android.permission.WRITE_SECURE_SETTINGS';
+    }
+    if (!command.contains('echo "model=')) return '';
+    return 'model=SHIELD Android TV\nname=Living Room\nsdk=30\nversion=2.14\ncode=33\n'
+        'perms=android.permission.ACCESS_FINE_LOCATION:granted=true android.permission.READ_TV_LISTINGS:granted=true${refuse ? '' : ' android.permission.WRITE_SECURE_SETTINGS:granted=true'}\n'
+        'acc=$k/$k.KoriePower\nlis=$k/$k.KorieNotifications\nhome=$k/.MainActivity\n'
+        'install=REQUEST_INSTALL_PACKAGES: allow\nrestricted=ACCESS_RESTRICTED_SETTINGS: allow\n';
+  }
+  @override
+  Future<void> install(String target, String apk) async {}
 }

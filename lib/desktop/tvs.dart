@@ -22,7 +22,8 @@ const desktopPermissions = [
   ('install', 'Install apps'),
 ];
 
-enum TvState { checking, unreachable, needsPairing, waitingForAllow, noKorie, ready, busy }
+/// [found]: seen on the network, not connected to yet (connecting makes the TV ask "Allow debugging?").
+enum TvState { found, checking, unreachable, needsPairing, waitingForAllow, noKorie, ready, busy }
 
 /// One TV on the network, as Korie desktop sees it.
 class Tv {
@@ -39,7 +40,11 @@ class Tv {
   int? code;
   int sdk = 0;
   Map<String, bool> status = const {};
-  TvState state = TvState.checking;
+  TvState state = TvState.found;
+
+  /// Connected to on purpose (Connect, Add by Address, or earlier): only these are checked by
+  /// themselves. A TV only found on the network is left alone, so it isn't asked anything.
+  bool connected = false;
   String? problem;
 
   /// Busy doing something: what, for the button.
@@ -75,9 +80,12 @@ class Tvs extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     for (final a in p.getStringList(prefsKey) ?? const <String>[]) {
       final at = a.split(':');
-      list.add(Tv(at[0])..port = at.length > 1 ? int.tryParse(at[1]) : null);
+      list.add(Tv(at[0])
+        ..port = at.length > 1 ? int.tryParse(at[1]) : null
+        ..connected = true);
     }
     notifyListeners();
+    // Once at start, the TVs connected to before (they know this PC: nothing is asked).
     for (final t in [...list]) {
       refresh(t);
     }
@@ -99,7 +107,7 @@ class Tvs extends ChangeNotifier {
 
   Future<void> _save() async {
     final p = await SharedPreferences.getInstance();
-    await p.setStringList(prefsKey, [for (final t in list) if (t.state != TvState.unreachable || t.port != null) '${t.host}:${t.port ?? 5555}']);
+    await p.setStringList(prefsKey, [for (final t in list) if (t.connected) '${t.host}:${t.port ?? 5555}']);
   }
 
   Tv _tv(String host) => list.firstWhere((t) => t.host == host, orElse: () {
@@ -117,16 +125,18 @@ class Tvs extends ChangeNotifier {
         final host = f['host'] as String?;
         final port = (f['port'] as num?)?.toInt();
         if (host == null || port == null || f['self'] == true) continue;
-        final isNew = !list.any((t) => t.host == host);
         final t = _tv(host);
         switch (f['kind']) {
           case 'pairing':
             t.pairingPort = port;
           case 'connect':
           case 'network':
-            final changed = t.port != port;
+            // A TV that works keeps its port; a found one learns it. Only a connected TV that
+            // can't be reached is tried again, once, when it announces a new port.
+            if (t.state == TvState.ready || t.doing != null || t.port == port) break;
+            final retry = t.connected && t.state == TvState.unreachable && t.port != null;
             t.port = port;
-            if (isNew || changed || t.state == TvState.unreachable) refresh(t);
+            if (retry) refresh(t);
         }
       }
       notifyListeners();
@@ -172,10 +182,7 @@ class Tvs extends ChangeNotifier {
       for (final h in found) {
         final isNew = !list.any((t) => t.host == h);
         final t = _tv(h);
-        if (isNew || t.state == TvState.unreachable) {
-          t.port = 5555;
-          refresh(t);
-        }
+        if (isNew) t.port = 5555;
       }
       notifyListeners();
     } catch (e) {
@@ -188,12 +195,20 @@ class Tvs extends ChangeNotifier {
   /// Off in tests.
   bool scanNetwork = true;
 
+  /// Connects to a found TV (it asks "Allow debugging?" the first time) and remembers it.
+  Future<void> connect(Tv t) async {
+    t.connected = true;
+    await refresh(t);
+  }
+
   /// A TV by its address ("192.168.1.40" or "192.168.1.40:5555").
   Future<void> add(String address) async {
     final at = address.trim().split(':');
     if (at.first.isEmpty) return;
     // Exactly what was typed: its port, or 5555 (USB and Network debugging), even for a TV already listed.
-    final t = _tv(at.first)..port = at.length > 1 ? int.tryParse(at[1]) ?? 5555 : 5555;
+    final t = _tv(at.first)
+      ..port = at.length > 1 ? int.tryParse(at[1]) ?? 5555 : 5555
+      ..connected = true;
     notifyListeners();
     await refresh(t);
   }
@@ -316,15 +331,27 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
       'listings': 'pm grant $korie android.permission.READ_TV_LISTINGS',
       'install': 'appops set $korie REQUEST_INSTALL_PACKAGES allow',
     };
+    // What Android answered, for anything it then still refuses.
+    final said = <String, String>{};
+    String? failed;
     try {
       for (final s in steps.entries) {
-        await (await helper).shell(t.target, s.value);
+        final out = (await (await helper).shell(t.target, s.value)).trim();
+        if (out.isNotEmpty) said[s.key] = out.split('\n').first.trim();
       }
     } on HelperError catch (e) {
-      t.problem = e.message;
+      failed = e.message;
     }
     t.doing = null;
     await refresh(t);
+    if (t.state == TvState.ready && t.missing > 0) {
+      final no = [for (final (k, n) in desktopPermissions) if (t.status[k] == false) n];
+      final why = {for (final (k, _) in desktopPermissions) if (t.status[k] == false && said[k] != null) said[k]!}.join(' ');
+      t.problem = 'Android said no to ${no.join(', ')}.'
+          '${outdated(t) ? ' This TV has an older Korie: Update Korie first.' : ''}'
+          '${why.isEmpty ? '' : ' ($why)'}${failed == null ? '' : ' ($failed)'}';
+      notifyListeners();
+    }
   }
 
   Future<void> _latest() async {
@@ -363,6 +390,7 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
         t.problem = null;
         t.doing = null;
         await refresh(t);
+        if (t.state == TvState.ready && t.missing > 0) await allowEverything(t);
         return;
       }
       final dir = await getApplicationSupportDirectory();
@@ -385,5 +413,7 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
     }
     t.doing = null;
     await refresh(t);
+    // Installed or updated: straight on to allowing everything.
+    if (t.state == TvState.ready && t.missing > 0) await allowEverything(t);
   }
 }

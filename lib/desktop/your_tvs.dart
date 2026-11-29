@@ -141,7 +141,7 @@ class YourTvs extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 22),
-          for (final t in tvs.list) ...[
+          for (final t in [...tvs.list.where((t) => t.connected), ...tvs.list.where((t) => !t.connected)]) ...[
             _TvCard(tvs: tvs, tv: t, key: ValueKey(t.host)),
             const SizedBox(height: 22),
           ],
@@ -175,6 +175,7 @@ class _TvCardState extends State<_TvCard> {
 
   /// What the card says on the right, and its colour.
   (String, Color) get _state => switch (tv.state) {
+        TvState.found => ('Not connected', _muted),
         TvState.checking => ('Checking…', _muted),
         TvState.busy => (tv.doing ?? 'Working…', _muted),
         _ when tv.doing != null => (tv.doing!, _muted),
@@ -190,9 +191,12 @@ class _TvCardState extends State<_TvCard> {
     final tvs = widget.tvs;
     if (tv.doing != null) return null;
     return switch (tv.state) {
+      TvState.found => ('Connect', () => tvs.connect(tv), true),
       TvState.noKorie => ('Install Korie', () => tvs.installKorie(tv), true),
+      // An older Korie can't take everything (2.14 doesn't ask for Protected settings): update first,
+      // which then allows everything.
+      TvState.ready when tvs.outdated(tv) => ('Update Korie', () => tvs.installKorie(tv), tv.missing > 0),
       TvState.ready when tv.missing > 0 => ('Allow Everything', () => tvs.allowEverything(tv), true),
-      TvState.ready when tvs.outdated(tv) => ('Update Korie', () => tvs.installKorie(tv), false),
       TvState.unreachable || TvState.waitingForAllow => ('Try Again', () => tvs.refresh(tv), false),
       TvState.checking || TvState.needsPairing || TvState.busy || TvState.ready => null,
     };
@@ -203,7 +207,7 @@ class _TvCardState extends State<_TvCard> {
     final (state, stateColor) = _state;
     final action = _action;
     final detail = [
-      tv.model ?? (tv.state == TvState.needsPairing ? 'Android TV' : 'TV'),
+      if (tv.state == TvState.found) 'Found on the network' else tv.model ?? (tv.state == TvState.needsPairing ? 'Android TV' : 'TV'),
       tv.host,
       if (tv.version != null) 'Korie ${tv.version}',
     ].join(' · ');
@@ -302,7 +306,11 @@ class _TvCardState extends State<_TvCard> {
               ],
             ),
           ],
-          if (tv.problem != null && tv.state != TvState.ready && tv.state != TvState.needsPairing) ...[
+          if (tv.state == TvState.found) ...[
+            const SizedBox(height: 12),
+            Text('Connect asks this TV to allow debugging from this PC once.', style: _t(13, color: _faint)),
+          ],
+          if (tv.problem != null && tv.state != TvState.needsPairing && (tv.state != TvState.ready || tv.missing > 0)) ...[
             const SizedBox(height: 12),
             Text(_explain(tv), style: _t(13, color: _faint)),
           ],

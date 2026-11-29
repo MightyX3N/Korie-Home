@@ -89,14 +89,19 @@ class _YourTvsPageState extends State<YourTvsPage> {
 
   /// What OK on a TV does: whatever it needs next, all the way to "All allowed".
   Future<void> _setUp(Tv t) async {
+    if (t.state == TvState.found) await tvs.connect(t);
     if (t.state == TvState.needsPairing) {
-      if (t.pairingPort == null) return;
+      if (t.pairingPort == null || !mounted) return;
       final paired = await Navigator.of(context).push<bool>(fadeRoute(SetupCode(pairWith: (code) => tvs.pair(t, code))));
       if (paired != true) return;
     }
     if (t.state == TvState.unreachable || t.state == TvState.waitingForAllow) await tvs.refresh(t);
-    if (t.state == TvState.noKorie || (t.state == TvState.ready && t.missing == 0 && tvs.outdated(t))) await tvs.installKorie(t);
-    if (t.state == TvState.ready && t.missing > 0) await tvs.allowEverything(t);
+    // Installing or updating goes straight on to allowing everything.
+    if (t.state == TvState.noKorie || (t.state == TvState.ready && tvs.outdated(t))) {
+      await tvs.installKorie(t);
+    } else if (t.state == TvState.ready && t.missing > 0) {
+      await tvs.allowEverything(t);
+    }
   }
 
   Future<void> _add() async {
@@ -107,6 +112,7 @@ class _YourTvsPageState extends State<YourTvsPage> {
 
   (String, Color, String?) _describe(Tv t) => switch (t.state) {
       _ when t.doing != null => (t.doing!, _muted, null),
+      TvState.found => ('Not connected', _muted, 'Connect: that TV asks to allow debugging once'),
       TvState.checking => ('Checking…', _muted, null),
       TvState.busy => ('Working…', _muted, null),
       TvState.needsPairing when t.pairingPort != null => ('Waiting to pair', _warn, 'Set Up: pair, then install Korie and allow everything'),
@@ -114,14 +120,18 @@ class _YourTvsPageState extends State<YourTvsPage> {
       TvState.unreachable => ('Can\'t reach', _warn, 'Try Again'),
       TvState.waitingForAllow => ('Press Allow on that TV', _warn, 'Try Again after pressing Allow on that TV'),
       TvState.noKorie => ('Korie not installed', _warn, 'Set Up: install Korie, then allow everything'),
-      TvState.ready when t.missing > 0 => ('${t.missing} need setup', _warn, 'Set Up: allow everything'),
-      TvState.ready when tvs.outdated(t) => ('All allowed', _ok, 'Update Korie to ${Android.version}'),
+      TvState.ready when tvs.outdated(t) => t.missing > 0
+          ? ('${t.missing} need setup', _warn, 'Set Up: update Korie to ${Android.version}, then allow everything')
+          : ('All allowed', _ok, 'Update Korie to ${Android.version}'),
+      TvState.ready when t.missing > 0 => ('${t.missing} need setup', _warn, t.problem ?? 'Set Up: allow everything'),
       TvState.ready => ('All allowed', _ok, null),
     };
 
   String _detail(Tv t) => [
-        t.model ?? t.host,
-        if (t.state == TvState.noKorie) 'Korie not installed' else if (t.version != null) 'Korie ${t.version}' else if (t.state == TvState.needsPairing) 'Not paired yet',
+        if (t.state == TvState.found) t.host else t.model ?? t.host,
+        if (t.state == TvState.found)
+          'On this network'
+        else if (t.state == TvState.noKorie) 'Korie not installed' else if (t.version != null) 'Korie ${t.version}' else if (t.state == TvState.needsPairing) 'Not paired yet',
       ].join(' · ');
 
   @override
@@ -171,7 +181,7 @@ class _YourTvsPageState extends State<YourTvsPage> {
                   child: ListView(
                     padding: EdgeInsets.fromLTRB(g.dp(8), g.dp(60), g.dp(36), g.dp(60)),
                     children: [
-                      for (final (i, t) in tvs.list.indexed) ...[
+                      for (final (i, t) in [...tvs.list.where((t) => t.connected), ...tvs.list.where((t) => !t.connected)].indexed) ...[
                         _Row(
                           g: g,
                           autofocus: i == 0,
