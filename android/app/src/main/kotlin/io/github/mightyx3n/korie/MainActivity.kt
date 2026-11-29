@@ -108,6 +108,53 @@ class MainActivity : FlutterActivity() {
                         "sleepWay" to KorieControls.sleepWay(this),
                     )
                 }
+                // Setup › Allow Everything (the TV's own adb, see KorieAdb)
+                "setupInfo" -> background(result) {
+                    val adb = KorieAdb.of(this)
+                    mapOf(
+                        "way" to adb.way(), "ready" to adb.ready(), "developer" to adb.developerOn(), "debugging" to adb.debuggingOn(),
+                        "cable" to adb.onCable(), "status" to adb.status(), "codeOk" to adb.codeOk(), "model" to (android.os.Build.MODEL ?: ""),
+                    )
+                }
+                "openDeveloper" -> result.success(
+                    start(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) || start(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)),
+                )
+                "findPairing" -> background(result) {
+                    KorieAdb.of(this).findPairing(4000)?.let { mapOf("host" to it.first.hostAddress, "port" to it.second) }
+                }
+                "pairHere" -> background(result) {
+                    val a = call.arguments as Map<*, *>
+                    try {
+                        val host = java.net.InetAddress.getByName(a["host"] as String)
+                        if (KorieAdb.of(this).pairWith(host, a["port"] as Int, a["code"] as String)) "ok" else "failed"
+                    } catch (e: Exception) {
+                        android.util.Log.w("korie", "setup: pairing failed", e)
+                        "failed: ${e.message}"
+                    }
+                }
+                "connectHere" -> background(result) {
+                    try {
+                        if (KorieAdb.of(this).connectHere()) "ok" else "failed".also { android.util.Log.w("korie", "setup: connect gave false") }
+                    } catch (e: io.github.muntashirakon.adb.AdbPairingRequiredException) {
+                        "pair"
+                    } catch (e: Exception) {
+                        android.util.Log.w("korie", "setup: connect failed", e)
+                        "failed: ${e.javaClass.simpleName}: ${e.message}"
+                    }
+                }
+                "allowEverything" -> background(result) {
+                    KorieAdb.of(this).allowEverything { key, ok ->
+                        runOnUiThread { channel?.invokeMethod("setupProgress", mapOf("key" to key, "ok" to ok)) }
+                    }
+                }
+                "debuggingOff" -> background(result) { KorieAdb.of(this).debuggingOff(); true }
+                "tvsDiscover" -> background(result) { KorieRemote.discover(this, ((call.arguments as? Int) ?: 4) * 1000L) }
+                "tvPair" -> background(result) {
+                    KorieRemote.pair(this, call.argument<String>("host")!!, call.argument<Int>("port")!!, call.argument<String>("code")!!)
+                }
+                "tvShell" -> background(result) { KorieRemote.shell(this, call.argument<String>("target")!!, call.argument<String>("cmd")!!) }
+                "tvInstall" -> background(result) { KorieRemote.installSelf(this, call.argument<String>("target")!!) }
+                "ownAddress" -> result.success(KorieRemote.ownAddress())
                 "sleepNow" -> result.success(KorieControls.sleepNow(this))
                 "askSleep" -> result.success(
                     if (KorieControls.sleepWay(this) == "admin") start(KorieControls.adminRequest(this))
@@ -169,6 +216,15 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         openedAsHome = intent?.hasCategory(Intent.CATEGORY_HOME) == true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // After setup: switch Korie's own switches back on if Android turned them off.
+        val app = applicationContext
+        if (app.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            Thread { try { KorieAdb.of(app).repair() } catch (e: Exception) { } }.start()
+        }
     }
 
     /** Home pressed while Korie is already in front: tell Flutter to go back to the dock. */

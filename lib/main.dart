@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'android.dart';
+import 'desktop/your_tvs.dart';
 import 'home_cache.dart';
 import 'island.dart';
 import 'player/player.dart';
@@ -19,9 +20,31 @@ import 'ui/motion.dart';
 import 'ui/sounds.dart';
 import 'ui/ask.dart';
 
+/// The Android libraries Korie's setup uses (not Dart packages, so Flutter doesn't list them).
+void _androidLicences() {
+  LicenseRegistry.addLicense(() async* {
+    Future<String> t(String f) => rootBundle.loadString('assets/licenses/$f');
+    yield LicenseEntryWithLineBreaks(['libadb-android'],
+        'Copyright 2021 Muntashir Al-Islam. Used under the Apache License 2.0 (dual licensed GPL-3.0-or-later or Apache-2.0).\n\n${await t('Apache-2.0.txt')}');
+    yield LicenseEntryWithLineBreaks(['spake2-java'],
+        'Copyright 2021 Muntashir Al-Islam. GNU Lesser General Public License 3.0; source: https://github.com/MuntashirAkon/spake2-java. Korie\'s source (https://github.com/MightyX3N/Korie-Home) can be rebuilt with a changed version of it.\n\n${await t('LGPL-3.0.txt')}\n\n${await t('GPL-3.0.txt')}');
+    yield LicenseEntryWithLineBreaks(['Conscrypt'], 'Copyright The Android Open Source Project. Apache License 2.0.\n\n${await t('Apache-2.0.txt')}');
+    yield LicenseEntryWithLineBreaks(['Bouncy Castle'], await t('BouncyCastle.txt'));
+  });
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // On a PC Korie is Korie desktop: Your TVs.
+  if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+    LicenseRegistry.addLicense(() async* {
+      yield LicenseEntryWithLineBreaks(['Inter'], await rootBundle.loadString('assets/fonts/Inter-OFL.txt'));
+    });
+    runApp(const KorieDesktop());
+    return;
+  }
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  _androidLicences();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(['Inter'], await rootBundle.loadString('assets/fonts/Inter-OFL.txt'));
   });

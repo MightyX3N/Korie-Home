@@ -59,7 +59,11 @@ class ShelfItem {
 /// Talks to Android (Korie's MainActivity). On other systems the calls return nothing for now.
 class Android {
   static const _ch = MethodChannel('korie/android');
-  static bool get on => Platform.isAndroid;
+  static bool get on => testOn ?? Platform.isAndroid;
+
+  /// Tests: talk to a stand-in channel as if on Android.
+  @visibleForTesting
+  static bool? testOn;
 
   static final _listeners = <String, void Function()>{};
   static final _extra = <String, List<void Function()>>{};
@@ -80,7 +84,11 @@ class Android {
 
   static void unlisten(String event, void Function() f) => _extra[event]?.remove(f);
 
+  /// What Android sent with the last of each event (setupProgress: {key, ok}).
+  static final lastArgs = <String, Object?>{};
+
   static void _handle() => _ch.setMethodCallHandler((call) async {
+    lastArgs[call.method] = call.arguments;
     _listeners[call.method]?.call();
     for (final f in [...?_extra[call.method]]) {
       f();
@@ -121,6 +129,28 @@ class Android {
   }
 
   static Future<bool> openUrl(String url) async => on && (await _ch.invokeMethod<bool>('openUrl', url) ?? false);
+
+  // ------------------------------------------------------------------ Setup › Allow Everything
+
+  /// way ("wireless" or "network"), developer, debugging, cable (on a network cable), and status:
+  /// each of the eight permissions Korie needs, allowed or not.
+  static Future<Map<String, Object?>> setupInfo() async =>
+      on ? ((await _ch.invokeMethod<Map>('setupInfo'))?.cast<String, Object?>() ?? const {}) : const {};
+  static Future<bool> openDeveloper() async => on && (await _ch.invokeMethod<bool>('openDeveloper') ?? false);
+
+  /// This TV's pairing screen, when it is open: {host, port}.
+  static Future<Map<String, Object?>?> findPairing() async =>
+      on ? (await _ch.invokeMethod<Map>('findPairing'))?.cast<String, Object?>() : null;
+  static Future<String> pairHere(String host, int port, String code) async =>
+      on ? (await _ch.invokeMethod<String>('pairHere', {'host': host, 'port': port, 'code': code}) ?? 'failed') : 'failed';
+
+  /// "ok", "pair" (needs pairing first) or "failed: …".
+  static Future<String> connectHere() async => on ? (await _ch.invokeMethod<String>('connectHere') ?? 'failed') : 'failed';
+
+  /// Gives Korie everything; Android reports each one through the "setupProgress" call.
+  static Future<Map<String, Object?>> allowEverything() async =>
+      on ? ((await _ch.invokeMethod<Map>('allowEverything'))?.cast<String, Object?>() ?? const {}) : const {};
+  static Future<void> debuggingOff() async => on ? await _ch.invokeMethod('debuggingOff') : null;
 
   // ------------------------------------------------------------------ Control Center
 

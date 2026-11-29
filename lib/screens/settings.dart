@@ -6,15 +6,20 @@ import '../island.dart';
 import '../store.dart';
 import '../ui/common.dart';
 import 'home.dart';
+import 'permissions.dart';
+import 'your_tvs.dart';
 import 'profiles.dart';
 import 'setup.dart';
 
 class SRow {
-  const SRow(this.label, {this.value = '', this.onTap, this.chevron = true});
+  const SRow(this.label, {this.value = '', this.onTap, this.chevron = true, this.warn = false});
   final String label;
   final String value;
   final VoidCallback? onTap;
   final bool chevron;
+
+  /// The value needs attention (orange, as Permissions' "4 need setup").
+  final bool warn;
 }
 
 /// Hume's settings layout: icon and title on the left, a list of rounded rows on the right; the
@@ -87,7 +92,13 @@ class SettingsPage extends StatelessWidget {
                                 Expanded(
                                   child: Text(r.label, style: tx(g.dp(15), color: f ? const Color(0xFF111111) : Colors.white)),
                                 ),
-                                if (r.value.isNotEmpty) Text(r.value, style: tx(g.dp(15), opacity: 0.6, color: f ? const Color(0xFF111111) : Colors.white)),
+                                if (r.value.isNotEmpty)
+                                  Text(
+                                    r.value,
+                                    style: r.warn
+                                        ? tx(g.dp(13.5), w: FontWeight.w600, color: f ? const Color(0xFFA33A00) : const Color(0xFFFFB27A))
+                                        : tx(g.dp(15), opacity: 0.6, color: f ? const Color(0xFF111111) : Colors.white),
+                                  ),
                                 if (r.chevron && r.onTap != null) ...[
                                   SizedBox(width: g.dp(10)),
                                   Icon(Icons.chevron_right_rounded, size: g.dp(18), color: (f ? const Color(0xFF111111) : Colors.white).withValues(alpha: 0.6)),
@@ -119,6 +130,7 @@ class Settings extends StatefulWidget {
 class _SettingsState extends State<Settings> {
   Store get store => widget.store;
   bool supported = false, granted = false, corner = false;
+  int missing = -1;
 
   @override
   void initState() {
@@ -141,6 +153,7 @@ class _SettingsState extends State<Settings> {
     supported = await Android.listingsSupported();
     granted = await Android.listingsGranted();
     corner = await Android.notifAccess();
+    missing = await permissionsMissing();
     _refresh();
   }
 
@@ -202,6 +215,19 @@ class _SettingsState extends State<Settings> {
                   await askNowPlayingAccess(context);
                   _perm();
                 },
+        ),
+      if (Android.on && missing >= 0)
+        SRow(
+          'Permissions',
+          value: missing == 0 ? 'All allowed' : '$missing need setup',
+          warn: missing > 0,
+          onTap: () => _push(const PermissionsPage()),
+        ),
+      if (Android.on)
+        SRow(
+          'Your TVs',
+          value: 'Set up another TV',
+          onTap: () => _push(const YourTvsPage()),
         ),
       SRow(
         'Home',

@@ -42,6 +42,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (file(System.getenv("KORIE_KEYSTORE") ?: "../korie.keystore").exists())
                 signingConfigs.getByName("korie") else signingConfigs.getByName("debug")
         }
@@ -56,4 +57,14 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Setup › Allow Everything: talks to the TV's own adb (Wireless or Network debugging).
+    // libadb-android: Apache-2.0 (or GPL-3.0); its pairing uses spake2-java (LGPL-3.0).
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    // TLS 1.3 with exported keys, which adb pairing needs: Apache-2.0.
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    // Korie's own adb certificate: Bouncy Castle (MIT-style), the same build libadb uses.
+    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
 }

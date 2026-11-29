@@ -1,0 +1,321 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'helper.dart';
+
+const korie = 'io.github.mightyx3n.korie';
+
+/// The eight permissions, in the order the desktop shows them (mockup 7).
+const desktopPermissions = [
+  ('restricted', 'Restricted settings'),
+  ('secure', 'Protected settings'),
+  ('accessibility', 'Accessibility switch'),
+  ('home', 'Korie as Home'),
+  ('notifications', 'Notification access'),
+  ('location', 'Precise location'),
+  ('listings', 'TV listings'),
+  ('install', 'Install apps'),
+];
+
+enum TvState { checking, unreachable, needsPairing, waitingForAllow, noKorie, ready, busy }
+
+/// One TV on the network, as Korie desktop sees it.
+class Tv {
+  Tv(this.host);
+  final String host;
+
+  /// Wireless debugging's port (it changes when the setting is switched), or 5555 for Network/USB debugging.
+  int? port;
+
+  /// The port "Pair device with pairing code" listens on while it is open.
+  int? pairingPort;
+
+  String? name, model, version;
+  int? code;
+  int sdk = 0;
+  Map<String, bool> status = const {};
+  TvState state = TvState.checking;
+  String? problem;
+
+  /// Busy doing something: what, for the button.
+  String? doing;
+
+  /// The accessibility services already on, kept when Korie's is added.
+  String accessibilityNow = '';
+
+  String get target => '$host:${port ?? 5555}';
+  int get missing => status.values.where((v) => !v).length;
+}
+
+/// Korie desktop's list of TVs: found on the network or added by address, checked over adb.
+class Tvs extends ChangeNotifier {
+  Tvs({TvLink? link}) : _link = link; // ignore: prefer_initializing_formals
+  TvLink? _link;
+  final list = <Tv>[];
+  Timer? _look;
+  bool _looking = false;
+
+  /// The newest Korie for TVs: {version, code, apk}.
+  Map<String, Object?>? latest;
+
+  Future<TvLink> get helper async => _link ??= await Helper.get();
+
+  /// Where saved TVs are kept (Korie desktop and Korie on a TV keep their own lists).
+  String prefsKey = 'desktop.tvs';
+
+  /// The newest Korie is known already (on a TV: its own); nothing to fetch.
+  bool fetchLatest = true;
+
+  Future<void> start() async {
+    final p = await SharedPreferences.getInstance();
+    for (final a in p.getStringList(prefsKey) ?? const <String>[]) {
+      final at = a.split(':');
+      list.add(Tv(at[0])..port = at.length > 1 ? int.tryParse(at[1]) : null);
+    }
+    notifyListeners();
+    for (final t in [...list]) {
+      refresh(t);
+    }
+    if (fetchLatest) _latest();
+    _discover();
+    _look = Timer.periodic(const Duration(seconds: 10), (_) => _discover());
+  }
+
+  @override
+  void dispose() {
+    _look?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList(prefsKey, [for (final t in list) if (t.state != TvState.unreachable || t.port != null) '${t.host}:${t.port ?? 5555}']);
+  }
+
+  Tv _tv(String host) => list.firstWhere((t) => t.host == host, orElse: () {
+        final t = Tv(host);
+        list.add(t);
+        return t;
+      });
+
+  Future<void> _discover() async {
+    if (_looking) return;
+    _looking = true;
+    try {
+      final found = await (await helper).discover();
+      for (final f in found) {
+        final host = f['host'] as String?;
+        final port = (f['port'] as num?)?.toInt();
+        if (host == null || port == null || f['self'] == true) continue;
+        final isNew = !list.any((t) => t.host == host);
+        final t = _tv(host);
+        switch (f['kind']) {
+          case 'pairing':
+            t.pairingPort = port;
+          case 'connect':
+          case 'network':
+            final changed = t.port != port;
+            t.port = port;
+            if (isNew || changed || t.state == TvState.unreachable) refresh(t);
+        }
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('korie desktop: discover: $e');
+    } finally {
+      _looking = false;
+    }
+  }
+
+  /// A TV by its address ("192.168.1.40" or "192.168.1.40:5555").
+  Future<void> add(String address) async {
+    final at = address.trim().split(':');
+    if (at.first.isEmpty) return;
+    final t = _tv(at.first)..port = at.length > 1 ? int.tryParse(at[1]) ?? 5555 : (_tvPort(at.first) ?? 5555);
+    notifyListeners();
+    await refresh(t);
+  }
+
+  int? _tvPort(String host) => list.where((t) => t.host == host).firstOrNull?.port;
+
+  static const _statusCommand = '''
+echo "model=\$(getprop ro.product.model)"
+echo "name=\$(settings get global device_name)"
+echo "sdk=\$(getprop ro.build.version.sdk)"
+D=\$(dumpsys package $korie 2>/dev/null)
+echo "version=\$(echo "\$D" | grep -m1 versionName= | sed 's/.*versionName=//')"
+echo "code=\$(echo "\$D" | grep -m1 versionCode= | sed 's/.*versionCode=\\([0-9]*\\).*/\\1/')"
+echo "perms=\$(echo "\$D" | grep -E 'ACCESS_FINE_LOCATION: granted=true|READ_TV_LISTINGS: granted=true|WRITE_SECURE_SETTINGS: granted=true' | tr -d ' ' | sort -u | tr '\\n' ' ')"
+echo "acc=\$(settings get secure enabled_accessibility_services)"
+echo "lis=\$(settings get secure enabled_notification_listeners)"
+echo "home=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n1)"
+echo "install=\$(appops get $korie REQUEST_INSTALL_PACKAGES 2>/dev/null)"
+echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
+''';
+
+  /// Reads the TV's name, Korie's version and the eight permissions.
+  Future<void> refresh(Tv t) async {
+    if (t.doing == null) t.state = TvState.checking;
+    notifyListeners();
+    try {
+      final out = await (await helper).shell(t.target, _statusCommand);
+      _read(t, out);
+      t.problem = null;
+      _save();
+    } on HelperError catch (e) {
+      t.state = e.needsPairing ? TvState.needsPairing : (e.notAllowed ? TvState.waitingForAllow : TvState.unreachable);
+      t.problem = e.message;
+    } catch (e) {
+      t.state = TvState.unreachable;
+      t.problem = '$e';
+    }
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  static Map<String, String> parse(String out) => {
+        for (final l in const LineSplitter().convert(out))
+          if (l.contains('=')) l.substring(0, l.indexOf('=')): l.substring(l.indexOf('=') + 1).trim(),
+      };
+
+  void _read(Tv t, String out) {
+    final v = parse(out);
+    t.model = v['model'];
+    final name = v['name'];
+    t.name = name == null || name.isEmpty || name == 'null' ? null : name;
+    t.sdk = int.tryParse(v['sdk'] ?? '') ?? 0;
+    t.version = (v['version'] ?? '').isEmpty ? null : v['version'];
+    t.code = int.tryParse(v['code'] ?? '');
+    if (t.version == null) {
+      t.state = TvState.noKorie;
+      t.status = const {};
+      return;
+    }
+    final perms = v['perms'] ?? '';
+    final restricted = v['restricted'] ?? '';
+    t.status = {
+      'restricted': t.sdk < 33 || !RegExp(r'ACCESS_RESTRICTED_SETTINGS: (deny|ignore|errored)').hasMatch(restricted),
+      'secure': perms.contains('WRITE_SECURE_SETTINGS:granted=true'),
+      'accessibility': (v['acc'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
+      'home': (v['home'] ?? '').startsWith('$korie/'),
+      'notifications': (v['lis'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
+      'location': perms.contains('ACCESS_FINE_LOCATION:granted=true'),
+      'listings': perms.contains('READ_TV_LISTINGS:granted=true'),
+      'install': (v['install'] ?? '').contains(': allow'),
+    };
+    t.accessibilityNow = v['acc'] ?? '';
+    if (t.doing == null) t.state = TvState.ready;
+  }
+
+  /// Pairs with the code from "Pair device with pairing code" (Wireless debugging).
+  Future<String?> pair(Tv t, String code) async {
+    final port = t.pairingPort;
+    if (port == null) return 'Open Pair device with pairing code on the TV first. Korie finds it by itself.';
+    t.doing = 'Pairing…';
+    notifyListeners();
+    try {
+      await (await helper).pair('${t.host}:$port', code);
+      t.pairingPort = null;
+      t.doing = null;
+      await refresh(t);
+      return null;
+    } on HelperError catch (e) {
+      t.doing = null;
+      notifyListeners();
+      return e.message.contains('six digits') ? 'The pairing code is six digits.' : 'That code didn\'t work. Check the code on the TV and try again.';
+    }
+  }
+
+  /// The same commands Korie's own setup runs on the TV, one permission at a time.
+  Future<void> allowEverything(Tv t) async {
+    t.doing = 'Allowing…';
+    t.state = TvState.busy;
+    notifyListeners();
+    final power = '$korie/$korie.KoriePower';
+    final others = t.accessibilityNow.split(':').where((s) => s.isNotEmpty && s != 'null' && !s.startsWith('$korie/'));
+    final steps = {
+      'restricted': 'appops set $korie ACCESS_RESTRICTED_SETTINGS allow',
+      'secure': 'pm grant $korie android.permission.WRITE_SECURE_SETTINGS',
+      'accessibility': "settings put secure enabled_accessibility_services '${[...others, power].join(':')}'; settings put secure accessibility_enabled 1",
+      'home': 'cmd package set-home-activity $korie/.MainActivity',
+      'notifications': 'cmd notification allow_listener $korie/$korie.KorieNotifications',
+      'location': 'pm grant $korie android.permission.ACCESS_FINE_LOCATION; pm grant $korie android.permission.ACCESS_COARSE_LOCATION',
+      'listings': 'pm grant $korie android.permission.READ_TV_LISTINGS',
+      'install': 'appops set $korie REQUEST_INSTALL_PACKAGES allow',
+    };
+    try {
+      for (final s in steps.entries) {
+        await (await helper).shell(t.target, s.value);
+      }
+    } on HelperError catch (e) {
+      t.problem = e.message;
+    }
+    t.doing = null;
+    await refresh(t);
+  }
+
+  Future<void> _latest() async {
+    try {
+      final c = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      final rq = await c.getUrl(Uri.parse(updateUrl));
+      final rs = await rq.close();
+      latest = (jsonDecode(await rs.transform(utf8.decoder).join()) as Map).cast<String, Object?>();
+      c.close();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('korie desktop: latest: $e');
+    }
+  }
+
+  static const updateUrl = String.fromEnvironment('KORIE_UPDATE_URL', defaultValue: 'https://raw.githubusercontent.com/MightyX3N/Korie-Home/main/update.json');
+
+  /// The newest Korie is newer than the TV's.
+  bool outdated(Tv t) {
+    final code = (latest?['code'] as num?)?.toInt();
+    return code != null && t.code != null && code > t.code!;
+  }
+
+  /// Downloads the newest Korie (once) and installs it on the TV, keeping its settings.
+  Future<void> installKorie(Tv t) async {
+    t.doing = t.version == null ? 'Installing…' : 'Updating…';
+    t.state = TvState.busy;
+    notifyListeners();
+    try {
+      if (latest == null && fetchLatest) await _latest();
+      final url = latest?['apk'] as String?;
+      if (url == null) throw HelperError('Couldn\'t find the newest Korie.');
+      if (url == 'self') {
+        // On a TV: this TV's own Korie goes onto the other one.
+        await (await helper).install(t.target, 'self');
+        t.problem = null;
+        t.doing = null;
+        await refresh(t);
+        return;
+      }
+      final dir = await getApplicationSupportDirectory();
+      final apk = File('${dir.path}${Platform.pathSeparator}korie-${latest!['code']}.apk');
+      if (!await apk.exists()) {
+        final c = HttpClient();
+        final rs = await (await c.getUrl(Uri.parse(url))).close();
+        if (rs.statusCode != 200) throw HelperError('Download failed (${rs.statusCode}).');
+        final part = File('${apk.path}.part');
+        await rs.pipe(part.openWrite());
+        await part.rename(apk.path);
+        c.close();
+      }
+      await (await helper).install(t.target, apk.path);
+      t.problem = null;
+    } on HelperError catch (e) {
+      t.problem = e.message;
+    } catch (e) {
+      t.problem = '$e';
+    }
+    t.doing = null;
+    await refresh(t);
+  }
+}

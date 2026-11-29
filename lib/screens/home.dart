@@ -21,6 +21,7 @@ import 'profiles.dart';
 import 'signin.dart';
 import 'control_center.dart';
 import 'settings.dart';
+import 'permissions.dart';
 
 /// Home: the carousel at the top, the dock (the first row of apps) on glass, every other app
 /// below it, as in Hume. More Apps (hidden apps) is the last card.
@@ -31,6 +32,10 @@ class Home extends StatefulWidget {
 
   /// Korie started as the Who's Watching profile: ask its PIN (if any) once Home is there.
   static bool unlockAtStart = false;
+
+  /// Setup is waiting for you to come back from the TV's settings: the Home button returns to
+  /// it instead of the first app.
+  static bool keepOnHome = false;
   @override
   State<Home> createState() => HomeState();
 }
@@ -73,6 +78,10 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     if (apps.isNotEmpty) _focusFirstApp();
     _ready = true;
     _loadApps();
+    // Android restarted Korie while setup waited in the TV's settings: go back to that step.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) SetupPending.resume(Navigator.of(context));
+    });
     _loadShelf();
     shelfTimer = Timer.periodic(const Duration(minutes: 2), (_) => _loadShelf());
     _loadExtras();
@@ -342,6 +351,14 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   }
 
   void homePressed() {
+    if (Home.keepOnHome) return;
+    // Setup left half-way (Android may have restarted Korie meanwhile): back to that step.
+    SetupPending.resume(Navigator.of(context)).then((resumed) {
+      if (!resumed && mounted) _goHome();
+    });
+  }
+
+  void _goHome() {
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() => movingId = null);
     back();

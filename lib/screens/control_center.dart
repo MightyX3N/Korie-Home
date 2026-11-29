@@ -7,6 +7,7 @@ import '../geo.dart';
 import '../store.dart';
 import '../ui/ask.dart';
 import '../ui/common.dart';
+import 'permissions.dart';
 import 'settings.dart';
 
 /// Control Center, from the gear in the top-right corner (as in Hume): a panel of glass tiles under
@@ -73,32 +74,19 @@ class _ControlCenterState extends State<ControlCenter> with SingleTickerProvider
     if (o != null) showToast(o, text);
   }
 
-  /// Power Off and the Sleep Timer need Korie to be allowed to turn the screen off, asked once.
+  /// Power Off and the Sleep Timer need Korie's accessibility switch: Settings › Permissions sets
+  /// it up (Android blocks turning it on by hand for apps from outside the Play Store).
   Future<void> _askSleep() async {
-    switch (state['sleepWay']) {
-      case 'admin':
-        final ok = await askChoice(
-          context,
-          title: 'Turn On Power Off',
-          message: 'Android asks you to let Korie turn the screen off, for Power Off and the Sleep Timer. It can\'t do anything else.',
-          choices: const ['Continue', 'Cancel'],
-        );
-        if (ok == 0) await Android.askSleep();
-      case 'accessibility':
-        final ok = await askChoice(
-          context,
-          title: 'Turn On Power Off',
-          message: 'In the next screen, choose "Korie" and turn it on. It only lets Korie put the TV to sleep, for Power Off and the Sleep Timer.',
-          choices: const ['Open Accessibility', 'Cancel'],
-        );
-        if (ok == 0) await Android.askSleep();
-      default:
-        await askChoice(
-          context,
-          title: 'Not Available on This TV',
-          message: 'This TV doesn\'t let apps turn the screen off, so Power Off and the Sleep Timer can\'t work here. Use the power button on the remote.',
-          choices: const ['OK'],
-        );
+    final ok = await askChoice(
+      context,
+      title: 'Turn On Power Off',
+      message: 'Power Off and the Sleep Timer need Korie\'s accessibility switch. Android blocks it for apps not installed from the Play Store, so Korie sets it up for you in Permissions.',
+      choices: const ['Open Permissions', 'Cancel'],
+    );
+    if (ok == 0 && mounted) {
+      final nav = Navigator.of(context);
+      nav.pop();
+      nav.push(PageRouteBuilder(pageBuilder: (_, _, _) => const PermissionsPage(), transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero));
     }
   }
 

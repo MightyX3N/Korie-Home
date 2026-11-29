@@ -1,7 +1,7 @@
 name: korie
 description: "Korie: a launcher for TV, car, phone and desktop."
 publish_to: 'none'
-version: 2.15.0+35
+version: 2.16.0+70
 
 environment:
   sdk: ^3.14.0
@@ -23,6 +23,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/Inter-OFL.txt
+    - assets/licenses/
   fonts:
     - family: Inter
       fonts:
