@@ -1,5 +1,4 @@
-// The Light look: Auto picks it on a TV with little memory or one whose frames keep coming too
-// slowly; Full and Light override it.
+// Settings › Look (Full or Light, by hand) and About's drawing readout.
 import 'dart:ui' show FrameTiming;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -23,50 +22,33 @@ DateTime Function() later() {
 }
 
 void main() {
-
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('a slow TV: frames twice as long as they should be, often', () {
-    var slow = false;
-    final f = FrameStats(onSlow: () => slow = true, clock: later());
-    f.add([for (var i = 0; i < 200; i++) frame(12)]);
-    f.add([for (var i = 0; i < 100; i++) frame(40)]);
-    expect(f.count, 300);
-    expect(f.veryLateShare, closeTo(1 / 3, 0.01));
-    expect(slow, isFalse, reason: 'exactly a third is not yet "slow"');
-    f.add([for (var i = 0; i < 20; i++) frame(40)]);
-    expect(slow, isTrue);
-  });
-
-  test('a TV just about keeping up (the Streamer: 16 ms, many frames a little late) stays Full', () {
-    var slow = false, fast = false;
-    final f = FrameStats(onSlow: () => slow = true, onFast: () => fast = true, clock: later());
-    f.add([for (var i = 0; i < 600; i++) frame(i % 10 < 4 ? 18 : 14)]);
-    expect(f.slowShare, greaterThan(0.35));
-    expect(slow, isFalse);
-    expect(fast, isTrue, reason: 'a TV marked slow earlier goes back to Full');
-  });
-
-  test('the first minute after starting is neither judged nor kept', () {
-    var slow = false;
-    final f = FrameStats(onSlow: () => slow = true);
-    f.add([for (var i = 0; i < 400; i++) frame(40)]);
-    expect(slow, isFalse);
+  test('readout: average, a little late, stutter', () {
+    final f = FrameStats(clock: later());
+    f.add([for (var i = 0; i < 60; i++) frame(10)]);
+    f.add([for (var i = 0; i < 30; i++) frame(20)]);
+    f.add([for (var i = 0; i < 10; i++) frame(40)]);
+    expect(f.count, 100);
+    expect(f.slowShare, closeTo(0.4, 0.001));
+    expect(f.veryLateShare, closeTo(0.1, 0.001));
+    f.clear();
     expect(f.count, 0);
   });
 
-  test('Auto: Light with little memory, Full with plenty; Full and Light override', () async {
-    SharedPreferences.setMockInitialValues({});
-    await Perf.start(totalMemory: 2 * 1024 * 1024 * 1024, lowRamDevice: false);
+  test('the first minute after starting is not counted', () {
+    final f = FrameStats();
+    f.add([for (var i = 0; i < 100; i++) frame(40)]);
+    expect(f.count, 0);
+  });
+
+  test('Look: Full unless chosen, Light remembered, nothing changes it by itself', () async {
+    SharedPreferences.setMockInitialValues({'perf.look': 0, 'perf.slow': true});
+    await Perf.start(totalMemory: 1024 * 1024 * 1024, lowRamDevice: true);
+    expect(Perf.light.value, isFalse, reason: 'little memory and 2.20 calling it slow change nothing');
+    Perf.setLight(true);
     expect(Perf.light.value, isTrue);
-    expect(Perf.reason, 'little memory');
-    Perf.setLook(1);
-    expect(Perf.light.value, isFalse);
-    Perf.setLook(2);
-    expect(Perf.light.value, isTrue);
-    SharedPreferences.setMockInitialValues({});
     await Perf.start(totalMemory: 4 * 1024 * 1024 * 1024, lowRamDevice: false);
-    expect(Perf.look, 0);
-    expect(Perf.light.value, isFalse);
+    expect(Perf.light.value, isTrue);
   });
 }

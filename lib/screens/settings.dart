@@ -239,8 +239,8 @@ class _SettingsState extends State<Settings> {
       ),
       SRow(
         'Look',
-        value: Perf.look == 0 ? 'Auto · ${Perf.light.value ? 'Light' : 'Full'} (${Perf.reason})' : Perf.names[Perf.look],
-        onTap: () => setState(() => Perf.setLook((Perf.look + 1) % 3)),
+        value: Perf.light.value ? 'Light' : 'Full',
+        onTap: () => setState(() => Perf.setLight(!Perf.light.value)),
         chevron: false,
       ),
       SRow('About', value: 'Version ${Android.version}', onTap: () => _push(_About(store: store))),
