@@ -27,6 +27,8 @@ while todo:
         if any(k["kind"] is None for k in d["dep_kinds"]):
             todo.append(d["pkg"])
 
+# UTF-8 everywhere (Windows' console encoding can't write every author's name).
+sys.stdout.reconfigure(encoding="utf-8")
 out = sys.stdout
 out.write("korie-adb is built from these crates. Their licences follow, as each crate ships them.\n\n")
 for i in sorted(keep, key=lambda i: packages[i]["name"]):

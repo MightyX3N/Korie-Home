@@ -15,21 +15,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Run again for a version already released (to rebuild the desktop zips): the APK release is left as it is.
+      - name: Already released?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(sed -n 1p VERSION)
+          if gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "DONE=1" >> "$GITHUB_ENV"; fi
       - uses: actions/setup-java@v4
+        if: env.DONE != '1'
         with:
           distribution: temurin
           java-version: 17
       - uses: subosito/flutter-action@v2
+        if: env.DONE != '1'
         with:
           channel: stable
           flutter-version: 3.50.1
       - name: Signing key
+        if: env.DONE != '1'
         env:
           KEY: ${{ secrets.KORIE_KEYSTORE_B64 }}
         run: |
           [ -n "$KEY" ] || { echo "Add the repository secret KORIE_KEYSTORE_B64 first." >&2; exit 1; }
           echo "$KEY" | base64 -d > android/korie.keystore
       - name: Build
+        if: env.DONE != '1'
         run: |
           V=$(sed -n 1p VERSION)
           CODE=$(grep '^version:' pubspec.yaml | sed 's/.*+//')
@@ -43,10 +54,12 @@ jobs:
           echo "V=$V" >> "$GITHUB_ENV"
           echo "CODE=$CODE" >> "$GITHUB_ENV"
       - name: Release
+        if: env.DONE != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v$V" korie.apk --title "Korie $V" --notes "Korie $V"
       - name: Offer the update
+        if: env.DONE != '1'
         run: |
           printf '{\n  "version": "%s",\n  "code": %s,\n  "apk": "https://github.com/%s/releases/download/v%s/korie.apk"\n}\n' "$V" "$CODE" "$GITHUB_REPOSITORY" "$V" > update.json
           git config user.name "github-actions[bot]"
