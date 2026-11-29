@@ -126,6 +126,16 @@ jobs:
           python3 tools/korie-adb/notices.py > "$OUT/korie-adb-NOTICES.txt" 2>/dev/null || python tools/korie-adb/notices.py > "$OUT/korie-adb-NOTICES.txt"
           cp LICENSE "$OUT/LICENSE.txt"
           echo "OUT=$OUT" >> "$GITHUB_ENV"
+      # The helper must make its key and get as far as the network on this system: a TV that isn't
+      # there (port 1) has to fail with "refused" or "did not answer", nothing else.
+      - name: Check korie-adb
+        run: |
+          case "${{ matrix.name }}" in Windows) H="$OUT/korie-adb.exe" ;; *) H="$OUT/korie-adb" ;; esac
+          K="korie keys/adb"
+          R=$("$H" shell "$K" 127.0.0.1:1 "echo hi" || true)
+          echo "$R"
+          [ -f "$K/adbkey" ] || { echo "korie-adb made no key" >&2; exit 1; }
+          echo "$R" | grep -qiE "refused|did not answer" || { echo "korie-adb failed before reaching the network" >&2; exit 1; }
       - name: Zip
         run: |
           Z="$PWD/Korie-Desktop-${{ matrix.name }}.zip"

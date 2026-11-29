@@ -66,7 +66,14 @@ fn usage() -> String {
 fn key(dir: &str) -> Result<AdbKey, Error> {
     let host = hostname::get().map(|h| h.to_string_lossy().into_owned()).unwrap_or_else(|_| "PC".into());
     let name = format!("Korie@{}", host.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', ""));
+    // The folder and a new key are made here: libadb's own way creates the folder one part at a
+    // time from the drive, and on Windows creating "C:\" fails with "Access is denied".
     std::fs::create_dir_all(dir)?;
+    let file = Path::new(dir).join("adbkey");
+    if !file.exists() {
+        let key = AdbKey::generate(&mut OsRng, KeyName::new(&name)?)?;
+        std::fs::write(&file, key.to_pkcs8_pem()?.as_bytes())?;
+    }
     Ok(store::load_or_generate(Path::new(dir), &mut OsRng, KeyName::new(&name)?)?)
 }
 
