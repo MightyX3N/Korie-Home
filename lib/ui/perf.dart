@@ -84,6 +84,9 @@ class FrameStats {
   int _seen = 0;
 
   void add(List<FrameTiming> timings) {
+    // The first minute after Korie starts (loading artwork and icons, building Home) is neither
+    // judged nor kept: those frames would count against any TV.
+    if (_clock().difference(_from) < settle) return;
     for (final t in timings) {
       // Whichever half of the frame took longer decides whether it made the screen in time.
       final build = t.buildDuration.inMicroseconds / 1000, raster = t.rasterDuration.inMicroseconds / 1000;
@@ -92,12 +95,12 @@ class FrameStats {
       _seen++;
     }
     // Judged once enough has been drawn (Korie draws only while something moves, so these are
-    // frames of scrolling and opening things): a third of them too slow means a slow TV, under a
-    // tenth a fast one.
-    if (_seen < 300 || _clock().difference(_from) < settle) return;
-    if (slowShare > 1 / 3) {
+    // frames of scrolling and opening things). A frame a little over 16.7 ms goes unnoticed; a
+    // slow TV is one whose frames take twice that or more, often enough to stutter.
+    if (_seen < 300) return;
+    if (average > 25 || veryLateShare > 1 / 3) {
       onSlow?.call();
-    } else if (slowShare < 0.1) {
+    } else if (average < 18 && veryLateShare < 0.1) {
       onFast?.call();
     }
   }
@@ -105,6 +108,9 @@ class FrameStats {
   int get count => _ms.length;
   double get average => _ms.isEmpty ? 0 : _ms.reduce((a, b) => a + b) / _ms.length;
   double get slowShare => _ms.isEmpty ? 0 : _ms.where((m) => m > budget).length / _ms.length;
+
+  /// Frames that took more than twice as long as they should: the ones that show as stutter.
+  double get veryLateShare => _ms.isEmpty ? 0 : _ms.where((m) => m > 2 * budget).length / _ms.length;
 
   void clear() {
     _ms.clear();

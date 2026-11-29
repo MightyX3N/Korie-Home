@@ -26,32 +26,33 @@ void main() {
 
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('frames: average, share too slow, and a slow TV is noticed', () {
+  test('a slow TV: frames twice as long as they should be, often', () {
     var slow = false;
     final f = FrameStats(onSlow: () => slow = true, clock: later());
-    f.add([for (var i = 0; i < 200; i++) frame(8)]);
-    f.add([for (var i = 0; i < 100; i++) frame(30)]);
+    f.add([for (var i = 0; i < 200; i++) frame(12)]);
+    f.add([for (var i = 0; i < 100; i++) frame(40)]);
     expect(f.count, 300);
-    expect(f.slowShare, closeTo(1 / 3, 0.01));
+    expect(f.veryLateShare, closeTo(1 / 3, 0.01));
     expect(slow, isFalse, reason: 'exactly a third is not yet "slow"');
-    f.add([for (var i = 0; i < 20; i++) frame(30)]);
+    f.add([for (var i = 0; i < 20; i++) frame(40)]);
     expect(slow, isTrue);
   });
 
-  test('a fast TV stays Full', () {
+  test('a TV just about keeping up (the Streamer: 16 ms, many frames a little late) stays Full', () {
     var slow = false, fast = false;
     final f = FrameStats(onSlow: () => slow = true, onFast: () => fast = true, clock: later());
-    f.add([for (var i = 0; i < 400; i++) frame(i % 20 == 0 ? 20 : 9)]);
+    f.add([for (var i = 0; i < 600; i++) frame(i % 10 < 4 ? 18 : 14)]);
+    expect(f.slowShare, greaterThan(0.35));
     expect(slow, isFalse);
     expect(fast, isTrue, reason: 'a TV marked slow earlier goes back to Full');
-    expect(f.average, lessThan(16.7));
   });
 
-  test('the first minute after starting is not judged', () {
+  test('the first minute after starting is neither judged nor kept', () {
     var slow = false;
     final f = FrameStats(onSlow: () => slow = true);
     f.add([for (var i = 0; i < 400; i++) frame(40)]);
     expect(slow, isFalse);
+    expect(f.count, 0);
   });
 
   test('Auto: Light with little memory, Full with plenty; Full and Light override', () async {

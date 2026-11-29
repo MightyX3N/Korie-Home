@@ -323,7 +323,7 @@ class _AboutState extends State<_About> {
   String get _drawing {
     final f = Perf.stats;
     if (f.count < 30) return 'Scroll around Home, then look here';
-    return '${f.average.toStringAsFixed(1)} ms a frame · ${(f.slowShare * 100).round()}% too slow (last ${f.count})';
+    return '${f.average.toStringAsFixed(1)} ms a frame · ${(f.slowShare * 100).round()}% late · ${(f.veryLateShare * 100).round()}% stutter (last ${f.count})';
   }
 
   String get _memory {
