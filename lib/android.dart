@@ -225,6 +225,13 @@ class Android {
   /// Whether the TV has slept or restarted since this was last asked (then Who's Watching shows).
   static Future<bool> wokeUp() async => on && (await _ch.invokeMethod<bool>('wokeUp') ?? false);
 
+  /// The TV's total memory (bytes) and whether Android calls it a low-memory device.
+  static Future<({int total, bool low})> memoryInfo() async {
+    if (!on) return (total: 0, low: false);
+    final m = await _ch.invokeMethod<Map>('memoryInfo');
+    return (total: (m?['total'] as num?)?.toInt() ?? 0, low: m?['low'] == true);
+  }
+
   static Future<String> versionName() async => on ? (await _ch.invokeMethod<String>('versionName') ?? '') : '';
 
   /// How far the update being installed has downloaded: 0 to 100, or -1 when not known.

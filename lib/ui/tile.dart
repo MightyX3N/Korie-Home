@@ -1,3 +1,4 @@
+import 'perf.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -212,11 +213,14 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(g.radius),
               color: const Color(0xFF1C1C1E),
-              boxShadow: [
-                lit
-                    ? BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: g.dp(18), offset: Offset(0, g.dp(10)))
-                    : BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: g.dp(4), offset: Offset(0, g.dp(2))),
-              ],
+              // Light look (slow TVs): no soft shadows, each one is a blur drawn under every tile.
+              boxShadow: Perf.light.value
+                  ? null
+                  : [
+                      lit
+                          ? BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: g.dp(18), offset: Offset(0, g.dp(10)))
+                          : BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: g.dp(4), offset: Offset(0, g.dp(2))),
+                    ],
             ),
             child: RepaintBoundary(child: face),
           ),

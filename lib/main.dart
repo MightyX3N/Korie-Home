@@ -17,6 +17,7 @@ import 'screens/profiles.dart';
 import 'screens/setup.dart';
 import 'store.dart';
 import 'ui/motion.dart';
+import 'ui/perf.dart';
 import 'ui/sounds.dart';
 import 'ui/ask.dart';
 
@@ -93,6 +94,12 @@ final korieNavigator = GlobalKey<NavigatorState>();
 Future<void> startServices(Store store) async {
   KoriePlayer.instance.navigator = korieNavigator;
   Motion.level = store.motion;
+  try {
+    final mem = await Android.memoryInfo();
+    await Perf.start(totalMemory: mem.total, lowRamDevice: mem.low);
+  } catch (e) {
+    debugPrint('korie: perf: $e');
+  }
   NavSounds.start(store);
   // Korie had add-ons up to 2.14 (films came from them; Radio was one): they and their data go.
   final base = await getApplicationSupportDirectory();
@@ -119,7 +126,10 @@ class Korie extends StatelessWidget {
   final Store store;
   final bool pick;
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  // A change of look (Settings › Look, or Auto deciding) redraws everything once.
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(valueListenable: Perf.light, builder: (context, _, _) => _app());
+
+  Widget _app() => MaterialApp(
     navigatorKey: korieNavigator,
     title: 'Korie',
     debugShowCheckedModeBanner: false,

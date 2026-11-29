@@ -155,6 +155,11 @@ class MainActivity : FlutterActivity() {
                 "tvShell" -> background(result) { KorieRemote.shell(this, call.argument<String>("target")!!, call.argument<String>("cmd")!!) }
                 "tvInstall" -> background(result) { KorieRemote.installSelf(this, call.argument<String>("target")!!) }
                 "ownAddress" -> result.success(KorieRemote.ownAddress())
+                "memoryInfo" -> {
+                    val am = getSystemService(android.app.ActivityManager::class.java)
+                    val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+                    result.success(mapOf("total" to mi.totalMem, "low" to am.isLowRamDevice))
+                }
                 "sleepNow" -> result.success(KorieControls.sleepNow(this))
                 "askSleep" -> result.success(
                     if (KorieControls.sleepWay(this) == "admin") start(KorieControls.adminRequest(this))

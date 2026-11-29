@@ -1,3 +1,4 @@
+import 'perf.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -70,7 +71,7 @@ class GlassPanel extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            RawImage(image: blurred, fit: BoxFit.cover, filterQuality: FilterQuality.medium),
+            RawImage(image: blurred, fit: BoxFit.cover, filterQuality: Perf.light.value ? FilterQuality.low : FilterQuality.medium),
             const DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(colors: [Color(0xCC000000), Color(0x66000000), Color(0x00000000)], stops: [0, 0.375, 0.75]),

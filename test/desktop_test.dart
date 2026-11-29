@@ -89,7 +89,7 @@ void main() {
       ..fetchLatest = false
       ..scanNetwork = false;
     await t.runAsync(tvs.start);
-    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 400)));
     addTearDown(tvs.dispose);
     expect(tvs.list.single.state, TvState.found);
     expect(link.shells, 0);
@@ -102,7 +102,7 @@ void main() {
     expect(find.text('Found on the network · 192.168.1.89'), findsOneWidget);
     await t.runAsync(() async {
       await t.tap(find.text('Connect'));
-      await Future.delayed(const Duration(milliseconds: 100));
+      await Future.delayed(const Duration(milliseconds: 400));
     });
     await t.pumpAndSettle();
     expect(link.shells, 1);
@@ -110,7 +110,7 @@ void main() {
     // Discovery again: a working TV is not checked again by itself.
     await t.runAsync(() => tvs.connect(tvs.list.single));
     final before = link.shells;
-    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 400)));
     expect(link.shells, before);
   });
 

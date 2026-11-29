@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../android.dart';
@@ -8,6 +10,7 @@ import '../ui/common.dart';
 import 'home.dart';
 import 'permissions.dart';
 import 'your_tvs.dart';
+import '../ui/perf.dart';
 import 'profiles.dart';
 import 'setup.dart';
 
@@ -234,6 +237,12 @@ class _SettingsState extends State<Settings> {
         value: store.wallpaper,
         onTap: () => _push(_Wallpaper(store: store)),
       ),
+      SRow(
+        'Look',
+        value: Perf.look == 0 ? 'Auto · ${Perf.light.value ? 'Light' : 'Full'} (${Perf.reason})' : Perf.names[Perf.look],
+        onTap: () => setState(() => Perf.setLook((Perf.look + 1) % 3)),
+        chevron: false,
+      ),
       SRow('About', value: 'Version ${Android.version}', onTap: () => _push(_About(store: store))),
       SRow('TV Settings', onTap: Android.tvSettings, chevron: false),
     ],
@@ -293,17 +302,34 @@ class _About extends StatefulWidget {
 class _AboutState extends State<_About> {
   Island get island => Island.instance;
   bool checking = false;
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
     island.addListener(_changed);
+    // The drawing readout, live while About is open.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) => _changed());
   }
 
   @override
   void dispose() {
+    _tick?.cancel();
     island.removeListener(_changed);
     super.dispose();
+  }
+
+  /// How Korie has been drawing: the last frames' average and how many missed a 60 Hz screen.
+  String get _drawing {
+    final f = Perf.stats;
+    if (f.count < 30) return 'Scroll around Home, then look here';
+    return '${f.average.toStringAsFixed(1)} ms a frame · ${(f.slowShare * 100).round()}% too slow (last ${f.count})';
+  }
+
+  String get _memory {
+    if (Perf.totalMemory == 0) return '';
+    final gb = (Perf.totalMemory / (1024 * 1024 * 1024)).toStringAsFixed(1);
+    return '$gb GB${Perf.lowMemoryTv ? ' · low' : ''}';
   }
 
   void _changed() {
@@ -341,6 +367,8 @@ class _AboutState extends State<_About> {
     rows: [
       SRow('Version', value: Android.version, chevron: false),
       SRow('Check for Updates', value: _updateText, chevron: false, onTap: _check),
+      SRow('Drawing', value: _drawing, chevron: false, onTap: () => setState(Perf.stats.clear)),
+      SRow('Memory', value: _memory, chevron: false),
       const SRow('Licence', value: 'Public domain (Unlicense)', chevron: false),
       SRow('Set Up Korie Again', onTap: () => Navigator.of(context).push(fadeRoute(Setup(store: widget.store, again: true)))),
       SRow(

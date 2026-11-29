@@ -16,6 +16,7 @@ import 'store.dart';
 import '../ui/common.dart';
 import '../ui/menu.dart';
 import '../ui/tile.dart';
+import '../ui/perf.dart';
 import 'folder.dart';
 import 'profiles.dart';
 import 'signin.dart';
@@ -666,10 +667,12 @@ class _Artwork extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final light = Perf.light.value;
     return Stack(
       fit: StackFit.expand,
       children: [
-        Image.memory(bytes, fit: BoxFit.cover, cacheWidth: (width * dpr).round(), gaplessPlayback: true),
+        // Light look: the artwork at half the screen's size (behind the shading it looks the same).
+        Image.memory(bytes, fit: BoxFit.cover, cacheWidth: (width * dpr / (light ? 2 : 1)).round(), gaplessPlayback: true),
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(colors: [Color(0xCC000000), Color(0x66000000), Color(0x00000000)], stops: [0, 0.375, 0.75]),
@@ -684,11 +687,13 @@ class _Artwork extends StatelessWidget {
             ),
           ),
         ),
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x66000000), Color(0x00000000)], stops: [0, 0.2]),
+        // The top shade (under the corner) is its own full-screen layer: left out in the Light look.
+        if (!light)
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x66000000), Color(0x00000000)], stops: [0, 0.2]),
+            ),
           ),
-        ),
       ],
     );
   }
