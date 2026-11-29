@@ -145,7 +145,7 @@ class YourTvs extends StatelessWidget {
             _TvCard(tvs: tvs, tv: t, key: ValueKey(t.host)),
             const SizedBox(height: 22),
           ],
-          Text('Korie looks for TVs on this network that have Wireless debugging or Network debugging turned on.', style: _t(13, color: _faint)),
+          Text('Korie looks for TVs on this network that have Wireless debugging, USB debugging or Network debugging turned on.', style: _t(13, color: _faint)),
         ],
       ),
     );
@@ -313,7 +313,8 @@ class _TvCardState extends State<_TvCard> {
 
   String _explain(Tv tv) => switch (tv.state) {
         TvState.waitingForAllow => 'The TV asks to allow debugging from a computer. That is Korie: tick Always allow, then Allow, then press Try Again.',
-        TvState.unreachable => 'Is the TV on, on this network, with Wireless debugging, USB debugging or Network debugging turned on?',
+        TvState.unreachable =>
+          'Is the TV on, on this network, with Wireless debugging, USB debugging or Network debugging turned on? (${tv.problem})',
         _ => tv.problem ?? '',
       };
 }

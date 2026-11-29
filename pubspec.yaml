@@ -1,7 +1,7 @@
 name: korie
 description: "Korie: a launcher for TV, car, phone and desktop."
 publish_to: 'none'
-version: 2.16.0+70
+version: 2.17.0+71
 
 environment:
   sdk: ^3.14.0

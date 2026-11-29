@@ -37,6 +37,10 @@ Future<int> permissionsMissing() async {
   return s.values.where((v) => v != true).length;
 }
 
+/// The backup when the TV's own debugging port can't be used: pairing needs the TV's code window to
+/// stay open, so the code is typed on another device.
+const otherDevice = 'Didn\'t work? Set it up from Korie on your PC or another TV (Your TVs): turn on Wireless debugging here, open Pair device with pairing code, and type the code there.';
+
 /// Setup in progress, kept across Android restarting Korie while you are in the TV's settings:
 /// Home (or opening Korie) brings you back to the step you were on instead of Korie's Home.
 class SetupPending {
@@ -413,16 +417,16 @@ class _SetupStepsState extends State<SetupSteps> {
           children: [
             _pill(g, ready ? 'Continue' : 'Open Developer Options', _open, autofocus: true),
             SizedBox(width: g.dp(10.5)),
-            if (!wireless && !ready && codeOk) ...[
-              _pill(g, 'Use a Pairing Code', () => Navigator.of(context).pushReplacement(fadeRoute(const SetupSteps(code: true)))),
-              SizedBox(width: g.dp(10.5)),
-            ],
             _pill(g, 'Not Now', () {
               SetupPending.set(null);
               Navigator.of(context).pop();
             }),
           ],
         ),
+        if (!wireless && codeOk) ...[
+          SizedBox(height: g.dp(16.5)),
+          SizedBox(width: g.dp(570), child: Text(otherDevice, textAlign: TextAlign.center, style: tx(g.dp(11.25), color: _muted, height: 1.4))),
+        ],
       ],
     );
   }
@@ -757,19 +761,16 @@ class _SetupGrantingState extends State<SetupGranting> {
           children: [
             _pill(g, problem != null ? 'Try Again' : 'Done', problem != null ? _run : () => Navigator.of(context).pop(), autofocus: true),
             SizedBox(width: g.dp(10.5)),
-            if (problem != null && widget.network) ...[
-              _pill(g, 'Use a Pairing Code', () {
-                SetupPending.set(null);
-                Navigator.of(context).pushReplacement(fadeRoute(const SetupSteps(code: true)));
-              }),
-              SizedBox(width: g.dp(10.5)),
-            ],
             _pill(g, 'Turn Off ${widget.network ? 'USB' : 'Wireless'} Debugging', () async {
               await Android.debuggingOff();
               if (context.mounted) Navigator.of(context).pop();
             }),
           ],
         ),
+        if (problem != null && widget.network) ...[
+          SizedBox(height: g.dp(16.5)),
+          SizedBox(width: g.dp(570), child: Text(otherDevice, textAlign: TextAlign.center, style: tx(g.dp(11.25), color: _muted, height: 1.4))),
+        ],
       ],
     );
   }

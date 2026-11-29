@@ -83,7 +83,12 @@ class Tvs extends ChangeNotifier {
     }
     if (fetchLatest) _latest();
     _discover();
-    _look = Timer.periodic(const Duration(seconds: 10), (_) => _discover());
+    _scan();
+    var tick = 0;
+    _look = Timer.periodic(const Duration(seconds: 10), (_) {
+      _discover();
+      if (++tick % 6 == 0) _scan();
+    });
   }
 
   @override
@@ -132,16 +137,66 @@ class Tvs extends ChangeNotifier {
     }
   }
 
+  bool _scanning = false;
+
+  /// Looks on this computer's networks for TVs with USB or Network debugging on (port 5555): they
+  /// don't announce themselves, and this works whether the PC is on Wi-Fi or a cable.
+  Future<void> _scan() async {
+    if (_scanning || !scanNetwork) return;
+    _scanning = true;
+    try {
+      final hosts = <String>{};
+      final mine = <String>{};
+      for (final n in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
+        for (final a in n.addresses) {
+          if (a.isLoopback || a.isLinkLocal) continue;
+          mine.add(a.address);
+          final prefix = a.address.substring(0, a.address.lastIndexOf('.'));
+          for (var i = 1; i < 255; i++) {
+            hosts.add('$prefix.$i');
+          }
+        }
+      }
+      hosts.removeAll(mine);
+      final found = <String>[];
+      final all = hosts.toList();
+      for (var i = 0; i < all.length; i += 64) {
+        await Future.wait([
+          for (final h in all.skip(i).take(64))
+            Socket.connect(h, 5555, timeout: const Duration(milliseconds: 500)).then((s) {
+              s.destroy();
+              found.add(h);
+            }, onError: (_) {}),
+        ]);
+      }
+      for (final h in found) {
+        final isNew = !list.any((t) => t.host == h);
+        final t = _tv(h);
+        if (isNew || t.state == TvState.unreachable) {
+          t.port = 5555;
+          refresh(t);
+        }
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('korie desktop: scan: $e');
+    } finally {
+      _scanning = false;
+    }
+  }
+
+  /// Off in tests.
+  bool scanNetwork = true;
+
   /// A TV by its address ("192.168.1.40" or "192.168.1.40:5555").
   Future<void> add(String address) async {
     final at = address.trim().split(':');
     if (at.first.isEmpty) return;
-    final t = _tv(at.first)..port = at.length > 1 ? int.tryParse(at[1]) ?? 5555 : (_tvPort(at.first) ?? 5555);
+    // Exactly what was typed: its port, or 5555 (USB and Network debugging), even for a TV already listed.
+    final t = _tv(at.first)..port = at.length > 1 ? int.tryParse(at[1]) ?? 5555 : 5555;
     notifyListeners();
     await refresh(t);
   }
-
-  int? _tvPort(String host) => list.where((t) => t.host == host).firstOrNull?.port;
 
   static const _statusCommand = '''
 echo "model=\$(getprop ro.product.model)"
@@ -163,7 +218,20 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
     if (t.doing == null) t.state = TvState.checking;
     notifyListeners();
     try {
-      final out = await (await helper).shell(t.target, _statusCommand);
+      String out;
+      try {
+        out = await (await helper).shell(t.target, _statusCommand);
+      } on HelperError catch (e) {
+        // The announced Wireless debugging port didn't answer: USB and Network debugging use 5555.
+        if (e.needsPairing || e.notAllowed || t.port == 5555) rethrow;
+        try {
+          out = await (await helper).shell('${t.host}:5555', _statusCommand);
+          t.port = 5555;
+        } on HelperError catch (e2) {
+          if (e2.needsPairing || e2.notAllowed) rethrow;
+          throw HelperError('port ${t.port}: ${e.message}; port 5555: ${e2.message}');
+        }
+      }
       _read(t, out);
       t.problem = null;
       _save();

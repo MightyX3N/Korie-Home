@@ -172,40 +172,33 @@ void main() {
     expect(focused(), 'Done');
   });
 
-  testWidgets('USB debugging first, a pairing code as the backup', (t) async {
+  testWidgets('USB debugging first; the backup is setting it up from another device', (t) async {
     ready = false;
     way = 'wireless';
     await open(t, const PermissionsPage());
     expect(await press(t, LogicalKeyboardKey.select), 'Open Developer Options');
     expect(find.text('Turn On USB Debugging'), findsOneWidget);
-    expect(await press(t, LogicalKeyboardKey.arrowRight), 'Use a Pairing Code');
-    expect(await press(t, LogicalKeyboardKey.arrowRight), 'Not Now');
-    expect(await press(t, LogicalKeyboardKey.arrowLeft), 'Use a Pairing Code');
-    expect(await press(t, LogicalKeyboardKey.select), 'Open Developer Options');
-    expect(find.text('Turn On Wireless Debugging'), findsOneWidget);
+    expect(find.text(otherDevice), findsOneWidget);
+    expect(find.text('Use a Pairing Code'), findsNothing);
     expect(await press(t, LogicalKeyboardKey.arrowRight), 'Not Now');
     expect(await press(t, LogicalKeyboardKey.select), 'Allow Everything');
   });
 
-  testWidgets('back from the TV settings: Allow Everything goes straight to the code screen', (t) async {
+  testWidgets('back from the TV settings: Allow Everything goes straight on to connecting', (t) async {
     ready = false;
-    way = 'wireless';
     await open(t, const PermissionsPage());
-    await press(t, LogicalKeyboardKey.select); // Open Developer Options
-    await press(t, LogicalKeyboardKey.arrowRight); // Use a Pairing Code
     await press(t, LogicalKeyboardKey.select);
     await press(t, LogicalKeyboardKey.select); // Open Developer Options: the TV's settings open
-    expect(focused(), '1');
-    expect(await SetupPending.get(), 'code');
-    // Korie restarted: Permissions › Allow Everything opens the code screen, not the steps.
+    expect(await SetupPending.get(), isNull, reason: 'finished: connecting worked at once here');
+    // Korie restarted while USB debugging was being turned on.
     await t.pumpWidget(const SizedBox());
-    await SetupPending.set('code');
+    await SetupPending.set('usb');
     await open(t, const PermissionsPage());
-    expect(await press(t, LogicalKeyboardKey.select), '1');
-    expect(find.text('Enter the Pairing Code'), findsOneWidget);
+    expect(await press(t, LogicalKeyboardKey.select), 'Done');
+    expect(find.text('Done. Korie has everything it needs.'), findsOneWidget);
   });
 
-  testWidgets('USB debugging not on yet: connecting fails and offers the pairing code', (t) async {
+  testWidgets('USB debugging not on yet: connecting fails and points to another device', (t) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('korie/android'),
       (c) async => c.method == 'connectHere' ? 'failed' : (c.method == 'setupInfo' ? {'status': status, 'codeOk': true} : null),
@@ -214,10 +207,7 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     await t.pumpAndSettle();
     expect(focused(), 'Try Again');
-    expect(await press(t, LogicalKeyboardKey.arrowRight), 'Use a Pairing Code');
+    expect(find.text(otherDevice), findsOneWidget);
     expect(await press(t, LogicalKeyboardKey.arrowRight), 'Turn Off USB Debugging');
-    await press(t, LogicalKeyboardKey.arrowLeft);
-    expect(await press(t, LogicalKeyboardKey.select), 'Open Developer Options');
-    expect(find.text('Turn On Wireless Debugging'), findsOneWidget);
   });
 }
