@@ -10,6 +10,23 @@ import 'helper.dart';
 
 const korie = 'io.github.mightyx3n.korie';
 
+/// The TV's own home apps, which keep Home from opening Korie on most TVs: Google TV's launcher and
+/// its setup app (which turns the launcher back on when it alone is off), and Android TV's launcher
+/// (the Shield's too). Korie's Home step turns off the ones a TV has; Restore turns them back on.
+const stockHome = [
+  'com.google.android.apps.tv.launcherx',
+  'com.google.android.tungsten.setupwraith',
+  'com.google.android.tvlauncher',
+];
+
+/// Set Korie as Home first, and only if that worked turn the TV's own home apps off: the other
+/// way round the TV is left with no home screen at all.
+final homeCommand = 'cmd package set-home-activity $korie/.MainActivity && '
+    'for p in ${stockHome.join(' ')}; do pm list packages -e | grep -qx "package:\$p" && pm disable-user --user 0 \$p; done';
+
+/// Turns the TV's own home apps back on.
+final restoreHomeCommand = 'for p in ${stockHome.join(' ')}; do pm list packages -d | grep -qx "package:\$p" && pm enable \$p; done';
+
 /// The eight permissions, in the order the desktop shows them (mockup 7).
 const desktopPermissions = [
   ('restricted', 'Restricted settings'),
@@ -52,6 +69,9 @@ class Tv {
 
   /// The accessibility services already on, kept when Korie's is added.
   String accessibilityNow = '';
+
+  /// The TV's own home apps ([stockHome]) it has, still on and turned off.
+  List<String> stockOn = const [], stockOff = const [];
 
   String get target => '$host:${port ?? 5555}';
   int get missing => status.values.where((v) => !v).length;
@@ -213,7 +233,7 @@ class Tvs extends ChangeNotifier {
     await refresh(t);
   }
 
-  static const _statusCommand = '''
+  static final _statusCommand = '''
 echo "model=\$(getprop ro.product.model)"
 echo "name=\$(settings get global device_name)"
 echo "sdk=\$(getprop ro.build.version.sdk)"
@@ -226,6 +246,8 @@ echo "lis=\$(settings get secure enabled_notification_listeners)"
 echo "home=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n1)"
 echo "install=\$(appops get $korie REQUEST_INSTALL_PACKAGES 2>/dev/null)"
 echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
+echo "stockon=\$(pm list packages -e 2>/dev/null | sed 's/^package://' | grep -xE '${stockHome.join('|').replaceAll('.', r'\.')}' | tr '\\n' ' ')"
+echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -xE '${stockHome.join('|').replaceAll('.', r'\.')}' | tr '\\n' ' ')"
 ''';
 
   /// Reads the TV's name, Korie's version and the eight permissions.
@@ -279,13 +301,17 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
       t.status = const {};
       return;
     }
+    List<String> words(String? x) => (x ?? '').split(' ').where((w) => w.isNotEmpty).toList();
+    t.stockOn = words(v['stockon']);
+    t.stockOff = words(v['stockoff']);
     final perms = v['perms'] ?? '';
     final restricted = v['restricted'] ?? '';
     t.status = {
       'restricted': t.sdk < 33 || !RegExp(r'ACCESS_RESTRICTED_SETTINGS: (deny|ignore|errored)').hasMatch(restricted),
       'secure': perms.contains('WRITE_SECURE_SETTINGS:granted=true'),
       'accessibility': (v['acc'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
-      'home': (v['home'] ?? '').startsWith('$korie/'),
+      // Home opens Korie only once the TV's own home apps are off as well.
+      'home': (v['home'] ?? '').startsWith('$korie/') && t.stockOn.isEmpty,
       'notifications': (v['lis'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
       'location': perms.contains('ACCESS_FINE_LOCATION:granted=true'),
       'listings': perms.contains('READ_TV_LISTINGS:granted=true'),
@@ -325,9 +351,9 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
       'restricted': 'appops set $korie ACCESS_RESTRICTED_SETTINGS allow',
       'secure': 'pm grant $korie android.permission.WRITE_SECURE_SETTINGS',
       'accessibility': "settings put secure enabled_accessibility_services '${[...others, power].join(':')}'; settings put secure accessibility_enabled 1",
-      'home': 'cmd package set-home-activity $korie/.MainActivity',
+      'home': homeCommand,
       'notifications': 'cmd notification allow_listener $korie/$korie.KorieNotifications',
-      'location': 'pm grant $korie android.permission.ACCESS_FINE_LOCATION; pm grant $korie android.permission.ACCESS_COARSE_LOCATION',
+      'location': 'pm grant $korie android.permission.ACCESS_FINE_LOCATION; pm grant $korie android.permission.ACCESS_COARSE_LOCATION; pm grant $korie android.permission.BLUETOOTH_CONNECT 2>/dev/null',
       'listings': 'pm grant $korie android.permission.READ_TV_LISTINGS',
       'install': 'appops set $korie REQUEST_INSTALL_PACKAGES allow',
     };
@@ -352,6 +378,22 @@ echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
           '${why.isEmpty ? '' : ' ($why)'}${failed == null ? '' : ' ($failed)'}';
       notifyListeners();
     }
+  }
+
+  /// Turns the TV's own home screen back on (Korie stays installed): the way back when Korie is
+  /// broken or unwanted on that TV.
+  Future<void> restoreHome(Tv t) async {
+    t.doing = 'Restoring…';
+    t.state = TvState.busy;
+    notifyListeners();
+    try {
+      await (await helper).shell(t.target, restoreHomeCommand);
+      t.problem = null;
+    } on HelperError catch (e) {
+      t.problem = e.message;
+    }
+    t.doing = null;
+    await refresh(t);
   }
 
   Future<void> _latest() async {

@@ -306,6 +306,19 @@ class _TvCardState extends State<_TvCard> {
               ],
             ),
           ],
+          if (tv.stockOff.isNotEmpty && tv.state == TvState.ready) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('The TV\'s own home screen is off, so Home opens Korie. Restore turns it back on; Korie stays installed.',
+                      style: _t(13, color: _faint)),
+                ),
+                const SizedBox(width: 14),
+                _Button('Restore TV\'s Home', bg: _cardLine, fg: Colors.white, w: FontWeight.w700, onTap: tv.doing == null ? () => widget.tvs.restoreHome(tv) : null),
+              ],
+            ),
+          ],
           if (tv.state == TvState.found) ...[
             const SizedBox(height: 12),
             Text('Connect asks this TV to allow debugging from this PC once.', style: _t(13, color: _faint)),

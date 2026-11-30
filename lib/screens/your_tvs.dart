@@ -192,6 +192,18 @@ class _YourTvsPageState extends State<YourTvsPage> {
                           onTap: () => _setUp(t),
                         ),
                         SizedBox(height: g.dp(7.5)),
+                        // The way back for that TV: its own home screen, turned off by Korie's Home step.
+                        if (t.stockOff.isNotEmpty && t.state == TvState.ready && t.doing == null) ...[
+                          _Row(
+                            g: g,
+                            key: ValueKey('${t.host} restore'),
+                            name: 'Restore ${t.name ?? t.model ?? t.host}\'s own Home',
+                            detail: 'Turns its own home screen back on · Korie stays installed',
+                            state: ('', _muted, 'OK: Home on that TV opens its own home screen again'),
+                            onTap: () => tvs.restoreHome(t),
+                          ),
+                          SizedBox(height: g.dp(7.5)),
+                        ],
                       ],
                       _Row(
                         g: g,

@@ -217,6 +217,9 @@ class KorieRadio extends ChangeNotifier {
     return null;
   }
 
+  /// Stations whose name has [name] in it, most listened first (Search).
+  Future<List<Station>> searchByName(String name, {int limit = 12}) => _search({'name': name, 'limit': '$limit'});
+
   Future<List<Station>> _search(Map<String, String> q) async {
     final uri = Uri.parse('$api/json/stations/search').replace(queryParameters: {'hidebroken': 'true', 'order': 'clickcount', 'reverse': 'true', ...q});
     final list = jsonDecode(utf8.decode(await download(uri.toString(), timeout: const Duration(seconds: 15)))) as List;

@@ -173,6 +173,9 @@ class MainActivity : FlutterActivity() {
                     else { preciseResult = result; requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, locPerm), 10) }
                 }
                 "openSetting" -> result.success(start(Intent(call.arguments as String)))
+                // Google TV has no Bluetooth settings screen of its own (Bluetooth is under Remotes &
+                // Accessories): its "Pair remote or accessory" screen, else Android's Bluetooth settings.
+                "openBluetooth" -> result.success(openBluetooth())
                 "search" -> result.success(start(Intent(Intent.ACTION_ASSIST)) || start(Intent("android.search.action.GLOBAL_SEARCH")))
                 "sound" -> { KorieControls.sound(this, call.arguments as String); result.success(true) }
                 "appInfo" -> result.success(start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + call.arguments))))
@@ -346,11 +349,50 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code == 7) { permResult?.success(granted()); permResult = null }
+        if (code == 11) openBluetooth(asked = true)
         if (code == 9) { locResult?.success(locationGranted()); locResult = null }
         if (code == 10) {
             preciseResult?.success(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             preciseResult = null
         }
+    }
+
+    /**
+     * Bluetooth: the TV's own Remotes & Accessories page (its saved remotes and accessories, with
+     * "Pair accessory"), wherever this TV keeps it:
+     *  - Android's Bluetooth settings (phones, many projectors);
+     *  - Android TV / Google TV: the TV settings show that page as a slice, opened through their
+     *    SliceActivity with slice_uri and slice_title (as Haier TV Clean Home does on Google TV 14).
+     *    The settings app only opens it for an app allowed to write secure settings, which Allow
+     *    Everything gives. Android 16's settings app crashes on any such page (SliceFragment reads its
+     *    page before loading it), so not there;
+     *  - else "Pair remote or accessory", else the TV's settings.
+     * Since Android 12 the TV only opens these for an app allowed to connect to nearby devices:
+     * Android asks once (Allow Everything gives it too).
+     */
+    private fun openBluetooth(asked: Boolean = false): Boolean {
+        val connect = "android.permission.BLUETOOTH_CONNECT"
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(connect) != PackageManager.PERMISSION_GRANTED && !asked) {
+            requestPermissions(arrayOf(connect), 11)
+            return true
+        }
+        val secure = checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+        val pages = listOfNotNull(
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+            if (secure && Build.VERSION.SDK_INT < 36) Intent().setClassName("com.android.tv.settings", "com.android.tv.settings.slice.SliceActivity")
+                .putExtra("slice_uri", "content://com.android.tv.settings.accessories.sliceprovider/general")
+                .putExtra("slice_title", "Remotes & Accessories") else null,
+            Intent("com.google.android.intent.action.CONNECT_INPUT"),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (page in pages) {
+            if (packageManager.resolveActivity(page, 0) == null) continue
+            if (start(page)) {
+                android.util.Log.i("korie", "bluetooth: opened ${page.component ?: page.action}")
+                return true
+            }
+        }
+        return false
     }
 
     @Deprecated("Deprecated in Java")

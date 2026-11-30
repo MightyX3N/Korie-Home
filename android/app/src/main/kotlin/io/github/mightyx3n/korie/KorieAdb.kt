@@ -122,6 +122,22 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
 
     // ------------------------------------------------------------------ the eight permissions
 
+    /**
+     * The TV's own home apps, which keep Home from opening Korie on most TVs: Google TV's launcher,
+     * its setup app (which turns the launcher back on when it alone is off) and Android TV's launcher.
+     * Same list as stockHome in lib/desktop/tvs.dart.
+     */
+    private val stockHome = listOf(
+        "com.google.android.apps.tv.launcherx",
+        "com.google.android.tungsten.setupwraith",
+        "com.google.android.tvlauncher",
+    )
+
+    /** The ones this TV has and are still on. */
+    private fun stockHomeOn(): List<String> = stockHome.filter {
+        try { app.packageManager.getApplicationInfo(it, 0).enabled } catch (e: PackageManager.NameNotFoundException) { false }
+    }
+
     fun status(): Map<String, Boolean> {
         val pkg = app.packageName
         val pm = app.packageManager
@@ -131,7 +147,8 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
         val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
         return mapOf(
             "accessibility" to (KoriePower.instance != null || access.split(":").any { it.startsWith("$pkg/") }),
-            "home" to (home?.activityInfo?.packageName == pkg),
+            // Home opens Korie only once the TV's own home apps are off as well.
+            "home" to (home?.activityInfo?.packageName == pkg && stockHomeOn().isEmpty()),
             "notifications" to listeners.split(":").any { it.startsWith("$pkg/") },
             "location" to granted(android.Manifest.permission.ACCESS_FINE_LOCATION),
             "listings" to granted("android.permission.READ_TV_LISTINGS"),
@@ -223,9 +240,17 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
             "restricted" to listOf("appops set $pkg ACCESS_RESTRICTED_SETTINGS allow"),
             "secure" to listOf("pm grant $pkg android.permission.WRITE_SECURE_SETTINGS"),
             "accessibility" to listOf(accessibilityCommand(power), "settings put secure accessibility_enabled 1"),
-            "home" to listOf("cmd package set-home-activity $pkg/.MainActivity"),
+            // Korie as Home first, and only if that worked the TV's own home apps off: the other way
+            // round the TV is left with no home screen.
+            "home" to listOf(
+                "cmd package set-home-activity $pkg/.MainActivity && " +
+                    "for p in ${stockHome.joinToString(" ")}; do pm list packages -e | grep -qx \"package:\$p\" && pm disable-user --user 0 \$p; done",
+            ),
             "notifications" to listOf("cmd notification allow_listener $listener"),
-            "location" to listOf("pm grant $pkg android.permission.ACCESS_FINE_LOCATION", "pm grant $pkg android.permission.ACCESS_COARSE_LOCATION"),
+            "location" to listOf(
+                "pm grant $pkg android.permission.ACCESS_FINE_LOCATION", "pm grant $pkg android.permission.ACCESS_COARSE_LOCATION",
+                "pm grant $pkg android.permission.BLUETOOTH_CONNECT",
+            ),
             "listings" to listOf("pm grant $pkg android.permission.READ_TV_LISTINGS"),
             "install" to listOf("appops set $pkg REQUEST_INSTALL_PACKAGES allow"),
         )

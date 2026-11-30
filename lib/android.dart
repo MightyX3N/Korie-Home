@@ -173,6 +173,8 @@ class Android {
 
   /// Opens one of Android's settings screens by its action ("android.settings.WIFI_SETTINGS").
   static Future<bool> openSetting(String action) async => on && (await _ch.invokeMethod<bool>('openSetting', action) ?? false);
+  /// Bluetooth: Android's Bluetooth settings, or on Google TV its "Pair remote or accessory" screen.
+  static Future<bool> openBluetooth() async => on && (await _ch.invokeMethod<bool>('openBluetooth') ?? false);
   static Future<bool> search() async => on && (await _ch.invokeMethod<bool>('search') ?? false);
 
   /// Android's own navigation sound: "up", "down", "left", "right" or "select".

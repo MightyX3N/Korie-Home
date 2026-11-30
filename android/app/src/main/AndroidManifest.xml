@@ -9,6 +9,8 @@
     <!-- Control Center: the Wi-Fi network's name (Android hides it without precise location),
          memory (closing apps opened from Korie). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- The Control Center's Bluetooth button: Google TV opens its "Pair remote or accessory" screen only for this. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
@@ -94,6 +96,15 @@
         <!-- The TV's own provider (Continue Watching, apps' rows). Since Android 11 another app's
              provider is hidden unless named here; Google TV shows it anyway, the Shield does not. -->
         <provider android:authorities="android.media.tv" />
+        <!-- The TV's own home apps: Korie as Home turns them off (and checks that they are). -->
+        <package android:name="com.google.android.apps.tv.launcherx" />
+        <package android:name="com.google.android.tungsten.setupwraith" />
+        <package android:name="com.google.android.tvlauncher" />
+        <!-- The Control Center's Bluetooth button looks for the TV's accessories page in these. -->
+        <package android:name="com.android.tv.settings" />
+        <intent><action android:name="android.settings.BLUETOOTH_SETTINGS" /></intent>
+        <intent><action android:name="com.google.android.intent.action.CONNECT_INPUT" /></intent>
+        <intent><action android:name="android.settings.SETTINGS" /></intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

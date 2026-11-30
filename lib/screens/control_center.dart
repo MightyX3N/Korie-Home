@@ -8,11 +8,12 @@ import '../store.dart';
 import '../ui/ask.dart';
 import '../ui/common.dart';
 import 'permissions.dart';
+import 'search.dart';
 import 'settings.dart';
 
 /// Control Center, from the gear in the top-right corner (as in Hume): a panel of glass tiles under
 /// the corner. Power Off | Memory, Wi-Fi | Do Not Disturb, Audio | Sleep Timer, Motion | Sounds,
-/// then round buttons for controllers, accessibility, Korie's Settings and search.
+/// then round buttons for Bluetooth, accessibility, Korie's Settings and search.
 ///
 /// Opened as its own page over Home, so the remote stays inside it; Back closes it.
 class ControlCenter extends StatefulWidget {
@@ -211,7 +212,7 @@ class _ControlCenterState extends State<ControlCenter> with SingleTickerProvider
       ),
     ];
     final rounds = <Widget>[
-      _Tile(g: g, w: small, h: small, icon: Icons.sports_esports_rounded, onTap: () => Android.openSetting('android.settings.BLUETOOTH_SETTINGS')),
+      _Tile(g: g, w: small, h: small, icon: Icons.bluetooth_rounded, onTap: () => Android.openBluetooth()),
       _Tile(g: g, w: small, h: small, icon: Icons.accessibility_new_rounded, onTap: () => Android.openSetting('android.settings.ACCESSIBILITY_SETTINGS')),
       _Tile(
         g: g,
@@ -229,9 +230,11 @@ class _ControlCenterState extends State<ControlCenter> with SingleTickerProvider
         w: small,
         h: small,
         icon: Icons.search_rounded,
+        // Korie's own search (apps, Store, radio, web), not Android's Assistant.
         onTap: () {
-          _close();
-          Android.search();
+          final nav = Navigator.of(context);
+          nav.pop();
+          nav.push(PageRouteBuilder(pageBuilder: (_, _, _) => SearchPage(store: store), transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero));
         },
       ),
     ];
