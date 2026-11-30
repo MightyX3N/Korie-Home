@@ -74,6 +74,31 @@ void main() {
     expect(find.text('Allow Everything'), findsOneWidget);
   });
 
+  test('a TV that keeps Google TV setup on: Korie is still Home, with a note', () async {
+    final link = _HomeLink()..keeps = 'com.google.android.tungsten.setupwraith';
+    final tvs = Tvs(link: link)..fetchLatest = false;
+    final tv = Tv('192.168.1.89')..port = 5555;
+    tvs.list.add(tv);
+    await tvs.connect(tv);
+    await tvs.allowEverything(tv);
+    expect(tv.status['home'], true);
+    expect(tv.missing, 0);
+    expect(tv.setupKeptOn, true);
+    expect(tv.stockOff, ['com.google.android.apps.tv.launcherx']);
+  });
+
+  test('a TV that keeps its launcher on: says which, and all Android said', () async {
+    final link = _HomeLink()..keeps = 'com.google.android.apps.tv.launcherx';
+    final tvs = Tvs(link: link)..fetchLatest = false;
+    final tv = Tv('192.168.1.89')..port = 5555;
+    tvs.list.add(tv);
+    await tvs.connect(tv);
+    await tvs.allowEverything(tv);
+    expect(tv.status['home'], false);
+    expect(tv.problem, contains('Android said no to Korie as Home. Still on: Google TV Home.'));
+    expect(tv.problem, contains('Cannot disable a protected package: com.google.android.apps.tv.launcherx'));
+  });
+
   testWidgets('a TV that needs pairing: the code panel, and Pair before the TV is found', (t) async {
     await open(t, [Tv('192.168.1.40')..state = TvState.needsPairing]);
     expect(find.text('Needs pairing'), findsOneWidget);
@@ -200,6 +225,9 @@ class _Link implements TvLink {
 class _HomeLink implements TvLink {
   final commands = <String>[];
   bool stockOff = false;
+
+  /// Android won't turn this one off.
+  String? keeps;
   @override
   Future<List<Map<String, Object?>>> discover({int seconds = 4}) async => const [];
   @override
@@ -208,15 +236,23 @@ class _HomeLink implements TvLink {
   Future<String> shell(String target, String command) async {
     commands.add(command);
     const k = 'io.github.mightyx3n.korie';
-    if (command == homeCommand) stockOff = true;
+    if (command == homeCommand) {
+      stockOff = true;
+      if (keeps != null) {
+        return 'Success\nPackage com.google.android.apps.tv.launcherx new state: disabled-user\n'
+            'Error: java.lang.SecurityException: Cannot disable a protected package: $keeps';
+      }
+    }
     if (command == restoreHomeCommand) stockOff = false;
     if (!command.contains('echo "model=')) return '';
-    const stock = 'com.google.android.apps.tv.launcherx com.google.android.tungsten.setupwraith';
+    const both = ['com.google.android.apps.tv.launcherx', 'com.google.android.tungsten.setupwraith'];
+    final on = stockOff ? [?keeps] : both;
+    final off = stockOff ? both.where((p) => p != keeps).toList() : <String>[];
     return 'model=Google TV Streamer\nname=Living Room\nsdk=34\nversion=2.23.0\ncode=77\n'
         'perms=android.permission.ACCESS_FINE_LOCATION:granted=true android.permission.READ_TV_LISTINGS:granted=true android.permission.WRITE_SECURE_SETTINGS:granted=true\n'
         'acc=$k/$k.KoriePower\nlis=$k/$k.KorieNotifications\nhome=$k/.MainActivity\n'
         'install=REQUEST_INSTALL_PACKAGES: allow\nrestricted=ACCESS_RESTRICTED_SETTINGS: allow\n'
-        'stockon=${stockOff ? '' : stock}\nstockoff=${stockOff ? stock : ''}\n';
+        'stockon=${on.join(' ')}\nstockoff=${off.join(' ')}\n';
   }
   @override
   Future<void> install(String target, String apk) async {}

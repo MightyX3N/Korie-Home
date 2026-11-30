@@ -198,7 +198,8 @@ class _YourTvsPageState extends State<YourTvsPage> {
                             g: g,
                             key: ValueKey('${t.host} restore'),
                             name: 'Restore ${t.name ?? t.model ?? t.host}\'s own Home',
-                            detail: 'Turns its own home screen back on · Korie stays installed',
+                            detail: 'Turns its own home screen back on · Korie stays installed'
+                                '${t.setupKeptOn ? ' · It kept Google TV setup on' : ''}',
                             state: ('', _muted, 'OK: Home on that TV opens its own home screen again'),
                             onTap: () => tvs.restoreHome(t),
                           ),

@@ -133,8 +133,8 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
         "com.google.android.tvlauncher",
     )
 
-    /** The ones this TV has and are still on. */
-    private fun stockHomeOn(): List<String> = stockHome.filter {
+    /** The home screens themselves (not Google TV's setup app, which some TVs keep on): this TV's still on. */
+    private fun stockHomeOn(): List<String> = listOf("com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher").filter {
         try { app.packageManager.getApplicationInfo(it, 0).enabled } catch (e: PackageManager.NameNotFoundException) { false }
     }
 
@@ -147,7 +147,7 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
         val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
         return mapOf(
             "accessibility" to (KoriePower.instance != null || access.split(":").any { it.startsWith("$pkg/") }),
-            // Home opens Korie only once the TV's own home apps are off as well.
+            // Home opens Korie only once the TV's own home screen is off as well.
             "home" to (home?.activityInfo?.packageName == pkg && stockHomeOn().isEmpty()),
             "notifications" to listeners.split(":").any { it.startsWith("$pkg/") },
             "location" to granted(android.Manifest.permission.ACCESS_FINE_LOCATION),

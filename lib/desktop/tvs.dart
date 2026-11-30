@@ -19,6 +19,17 @@ const stockHome = [
   'com.google.android.tvlauncher',
 ];
 
+/// What each of [stockHome] is called on the TV.
+const stockHomeNames = {
+  'com.google.android.apps.tv.launcherx': 'Google TV Home',
+  'com.google.android.tungsten.setupwraith': 'Google TV setup',
+  'com.google.android.tvlauncher': 'Android TV Home',
+};
+
+/// The home screens themselves: Korie is Home once these are off. Google TV's setup app is turned
+/// off too where Android lets it, but some TVs keep it on, and Home still opens Korie then.
+const stockLaunchers = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'];
+
 /// Set Korie as Home first, and only if that worked turn the TV's own home apps off: the other
 /// way round the TV is left with no home screen at all.
 final homeCommand = 'cmd package set-home-activity $korie/.MainActivity && '
@@ -72,6 +83,12 @@ class Tv {
 
   /// The TV's own home apps ([stockHome]) it has, still on and turned off.
   List<String> stockOn = const [], stockOff = const [];
+
+  /// What the TV's Home button opens now.
+  String? homeNow;
+
+  /// Korie is Home, but the TV kept Google TV's setup app on (it can turn its home screen back on).
+  bool get setupKeptOn => status['home'] == true && stockOn.contains('com.google.android.tungsten.setupwraith');
 
   String get target => '$host:${port ?? 5555}';
   int get missing => status.values.where((v) => !v).length;
@@ -304,6 +321,7 @@ echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -
     List<String> words(String? x) => (x ?? '').split(' ').where((w) => w.isNotEmpty).toList();
     t.stockOn = words(v['stockon']);
     t.stockOff = words(v['stockoff']);
+    t.homeNow = (v['home'] ?? '').isEmpty ? null : v['home'];
     final perms = v['perms'] ?? '';
     final restricted = v['restricted'] ?? '';
     t.status = {
@@ -311,7 +329,7 @@ echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -
       'secure': perms.contains('WRITE_SECURE_SETTINGS:granted=true'),
       'accessibility': (v['acc'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
       // Home opens Korie only once the TV's own home apps are off as well.
-      'home': (v['home'] ?? '').startsWith('$korie/') && t.stockOn.isEmpty,
+      'home': (v['home'] ?? '').startsWith('$korie/') && !t.stockOn.any(stockLaunchers.contains),
       'notifications': (v['lis'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
       'location': perms.contains('ACCESS_FINE_LOCATION:granted=true'),
       'listings': perms.contains('READ_TV_LISTINGS:granted=true'),
@@ -363,7 +381,9 @@ echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -
     try {
       for (final s in steps.entries) {
         final out = (await (await helper).shell(t.target, s.value)).trim();
-        if (out.isNotEmpty) said[s.key] = out.split('\n').first.trim();
+        // All of it: the Home step's "Success" (Korie as Home) comes before what Android said about
+        // turning the TV's own home screen off.
+        if (out.isNotEmpty) said[s.key] = out.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).join(' · ');
       }
     } on HelperError catch (e) {
       failed = e.message;
@@ -373,7 +393,10 @@ echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -
     if (t.state == TvState.ready && t.missing > 0) {
       final no = [for (final (k, n) in desktopPermissions) if (t.status[k] == false) n];
       final why = {for (final (k, _) in desktopPermissions) if (t.status[k] == false && said[k] != null) said[k]!}.join(' ');
+      final stillOn = [for (final p in t.stockOn) if (stockLaunchers.contains(p)) stockHomeNames[p] ?? p];
       t.problem = 'Android said no to ${no.join(', ')}.'
+          '${t.status['home'] == false && stillOn.isNotEmpty ? ' Still on: ${stillOn.join(', ')}.' : ''}'
+          '${t.status['home'] == false && stillOn.isEmpty && t.homeNow != null ? ' Home opens ${t.homeNow}.' : ''}'
           '${outdated(t) ? ' This TV has an older Korie: Update Korie first.' : ''}'
           '${why.isEmpty ? '' : ' ($why)'}${failed == null ? '' : ' ($failed)'}';
       notifyListeners();

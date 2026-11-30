@@ -311,7 +311,9 @@ class _TvCardState extends State<_TvCard> {
             Row(
               children: [
                 Expanded(
-                  child: Text('The TV\'s own home screen is off, so Home opens Korie. Restore turns it back on; Korie stays installed.',
+                  child: Text(
+                      'The TV\'s own home screen is off, so Home opens Korie. Restore turns it back on; Korie stays installed.'
+                      '${tv.setupKeptOn ? ' This TV kept Google TV setup on, which can turn its home screen back on: if Home opens Google TV again, press Allow Everything.' : ''}',
                       style: _t(13, color: _faint)),
                 ),
                 const SizedBox(width: 14),
