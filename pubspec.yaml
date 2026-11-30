@@ -7,8 +7,12 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
-  desktop_drop: ^0.8.4
-  file_selector: ^1.1.0
+  desktop_drop:
+    path: packages/desktop_drop
+  file_selector_linux: ^0.9.4+1
+  file_selector_macos: ^0.9.5+2
+  file_selector_platform_interface: ^2.7.0
+  file_selector_windows: ^0.9.3+6
   flutter:
     sdk: flutter
   just_audio: ^0.10.6

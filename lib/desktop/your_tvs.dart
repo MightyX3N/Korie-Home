@@ -1,5 +1,5 @@
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -173,7 +173,7 @@ class _TvCardState extends State<_TvCard> {
   bool get canInstall => (tv.state == TvState.ready || tv.state == TvState.noKorie) && tv.doing == null;
 
   Future<void> _pickApps() async {
-    final files = await openFiles(acceptedTypeGroups: const [XTypeGroup(label: 'Apps', extensions: Tvs.appFiles)]);
+    final files = await FileSelectorPlatform.instance.openFiles(acceptedTypeGroups: const [XTypeGroup(label: 'Apps', extensions: Tvs.appFiles)]);
     if (files.isEmpty) return;
     await widget.tvs.installApps(tv, [for (final f in files) f.path]);
   }

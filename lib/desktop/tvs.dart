@@ -432,6 +432,7 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
       for (final f in files) if (!f.toLowerCase().endsWith('.apk')) [f],
     ];
     final done = <String>[], failed = <String>[];
+    t.installNote = null;
     for (final (i, job) in jobs.indexed) {
       t.doing = jobs.length == 1 ? 'Installing…' : 'Installing ${i + 1} of ${jobs.length}…';
       t.state = TvState.busy;
@@ -472,6 +473,8 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
       'not an app or app bundle': 'that file isn\'t an app or an app bundle.',
       'no app (.apk) in that file': 'there\'s no app (.apk) in that file.',
       'that bundle is encrypted': 'that bundle is encrypted. Download it again (new .apkm files are not), or use its .apk files.',
+      'No such file or directory': 'that file couldn\'t be found. Was it moved or deleted?',
+      'os error': 'that file couldn\'t be read.',
     };
     for (final w in words.entries) {
       if (said.contains(w.key)) return w.value;
