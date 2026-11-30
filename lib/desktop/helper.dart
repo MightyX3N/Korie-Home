@@ -13,6 +13,10 @@ abstract class TvLink {
 
   /// Installs [apk] on the TV ('self': this TV's own Korie).
   Future<void> install(String target, String apk);
+
+  /// Installs one app from files on this PC: an .apk, a split app's .apk files, or a bundle (.apks,
+  /// .xapk, .apkm). Gives {installed: package or null (an update), apks: N, obbs: N}.
+  Future<Map<String, Object?>> installApp(String target, List<String> files);
 }
 
 /// Korie desktop's way to TVs: the korie-adb helper next to Korie's program (built from
@@ -60,6 +64,10 @@ class Helper implements TvLink {
 
   @override
   Future<void> install(String target, String apk) => _run(['install', keys, target, apk], timeout: const Duration(minutes: 10));
+
+  @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) async =>
+      (await _run(['install', keys, target, ...files], timeout: const Duration(minutes: 30))).first;
 }
 
 class HelperError implements Exception {

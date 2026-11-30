@@ -1,3 +1,5 @@
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -164,6 +166,18 @@ class _TvCardState extends State<_TvCard> {
   final code = TextEditingController();
   String? pairProblem;
 
+  /// Files are being dragged over this card.
+  bool dropping = false;
+
+  /// Install App and dropping apps: for any TV Korie can reach (Korie on it or not) and isn't busy with.
+  bool get canInstall => (tv.state == TvState.ready || tv.state == TvState.noKorie) && tv.doing == null;
+
+  Future<void> _pickApps() async {
+    final files = await openFiles(acceptedTypeGroups: const [XTypeGroup(label: 'Apps', extensions: Tvs.appFiles)]);
+    if (files.isEmpty) return;
+    await widget.tvs.installApps(tv, [for (final f in files) f.path]);
+  }
+
   Tv get tv => widget.tv;
 
   Future<void> _pair() async {
@@ -211,9 +225,23 @@ class _TvCardState extends State<_TvCard> {
       tv.host,
       if (tv.version != null) 'Korie ${tv.version}',
     ].join(' · ');
+    // Apps dropped on the card (.apk, .apks, .xapk, .apkm) are installed on this TV.
+    return DropTarget(
+      enable: canInstall,
+      onDragEntered: (_) => setState(() => dropping = true),
+      onDragExited: (_) => setState(() => dropping = false),
+      onDragDone: (d) {
+        setState(() => dropping = false);
+        widget.tvs.installApps(tv, [for (final f in d.files) f.path]);
+      },
+      child: _cardBody(stateColor, state, action, detail),
+    );
+  }
+
+  Widget _cardBody(Color stateColor, String state, (String, VoidCallback?, bool)? action, String detail) {
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 22, 24, 22),
-      decoration: BoxDecoration(color: _card, borderRadius: BorderRadius.circular(16), border: Border.all(color: _cardLine)),
+      decoration: BoxDecoration(color: _card, borderRadius: BorderRadius.circular(16), border: Border.all(color: dropping ? _green : _cardLine, width: dropping ? 2 : 1)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -238,6 +266,10 @@ class _TvCardState extends State<_TvCard> {
               ),
               const SizedBox(width: 18),
               Text(state, style: _t(14, w: FontWeight.w600, color: stateColor)),
+              if (tv.state == TvState.ready || tv.state == TvState.noKorie || tv.state == TvState.busy) ...[
+                const SizedBox(width: 18),
+                _Button('Install App', bg: _cardLine, fg: Colors.white, w: FontWeight.w700, onTap: canInstall ? _pickApps : null),
+              ],
               if (action != null) ...[
                 const SizedBox(width: 18),
                 _Button(action.$1, bg: action.$3 ? _white : _cardLine, fg: action.$3 ? _ink : Colors.white, w: FontWeight.w700, onTap: action.$2),
@@ -318,6 +350,11 @@ class _TvCardState extends State<_TvCard> {
                 _Button('Restore TV\'s Home', bg: _cardLine, fg: Colors.white, w: FontWeight.w700, onTap: tv.doing == null ? () => widget.tvs.restoreHome(tv) : null),
               ],
             ),
+          ],
+          if (tv.installNote != null || dropping) ...[
+            const SizedBox(height: 12),
+            Text(dropping ? 'Drop to install on ${tv.name ?? tv.model ?? tv.host}' : tv.installNote!,
+                style: _t(13, w: dropping ? FontWeight.w600 : FontWeight.w400, color: dropping ? Colors.white : (tv.installFailed ? _warn : _ok))),
           ],
           if (tv.state == TvState.found) ...[
             const SizedBox(height: 12),

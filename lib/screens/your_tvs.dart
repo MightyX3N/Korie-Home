@@ -37,6 +37,10 @@ class AndroidLink implements TvLink {
 
   @override
   Future<void> install(String target, String apk) async => _check(await _ch.invokeMethod('tvInstall', {'target': target}));
+
+  /// Not on a TV: installing apps from files is Korie desktop's.
+  @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) => throw HelperError('Install apps from Korie on a PC.');
 }
 
 const _row = Color(0xFF1F1E24);

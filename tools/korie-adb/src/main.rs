@@ -13,8 +13,10 @@
 //!       Pairs with the 6-digit code from "Pair device with pairing code".
 //!   korie-adb shell KEYDIR HOST:PORT COMMAND
 //!       Runs one command; prints {"out": "..."}.
-//!   korie-adb install KEYDIR HOST:PORT APK
-//!       Copies the APK to the TV and installs it (keeps its data).
+//!   korie-adb install KEYDIR HOST:PORT FILE...
+//!       Installs one app on the TV (keeps its data): an .apk, the .apk files of a split app, or a
+//!       split-app bundle (.apks from SAI or bundletool, .xapk, .apkm). A bundle's game data (.obb)
+//!       goes to the TV's Android/obb. Prints {"installed": PACKAGE-OR-NULL, "apks": N}.
 
 use std::path::Path;
 use std::time::Duration;
@@ -53,13 +55,13 @@ async fn run(args: &[String]) -> Result<(), Error> {
             println!("{}", json!({ "out": out }));
             Ok(())
         }
-        "install" => install(arg(2)?, arg(3)?, arg(4)?).await,
+        "install" => install(arg(2)?, arg(3)?, args.get(4..).filter(|f| !f.is_empty()).ok_or_else(|| Error::from(usage()))?).await,
         _ => Err(usage().into()),
     }
 }
 
 fn usage() -> String {
-    "usage: korie-adb discover SECONDS | pair KEYDIR HOST:PORT CODE | shell KEYDIR HOST:PORT COMMAND | install KEYDIR HOST:PORT APK".into()
+    "usage: korie-adb discover SECONDS | pair KEYDIR HOST:PORT CODE | shell KEYDIR HOST:PORT COMMAND | install KEYDIR HOST:PORT FILE...".into()
 }
 
 /// Korie's own key, kept in Korie's folder so each TV remembers this PC after the first time.
@@ -121,22 +123,182 @@ async fn pair(keydir: &str, target: &str, code: &str) -> Result<(), Error> {
     Ok(())
 }
 
-async fn install(keydir: &str, target: &str, apk: &str) -> Result<(), Error> {
-    let data = std::fs::read(apk)?;
-    let mut conn = connect(keydir, target).await?;
-    let remote = "/data/local/tmp/korie-install.apk";
-    {
-        let mut buf = vec![0u8; 64 << 10];
-        let mut s = sync::open(&mut conn, &mut buf).await.map_err(|e| format!("sync: {e}"))?;
-        s.send(remote, FileMode(0o100644), 0, &data).await.map_err(|e| format!("copy: {e}"))?;
-        s.quit().await.map_err(|e| format!("copy: {e}"))?;
+/// One file to put on the TV: an APK of the app, or a game data file for Android/obb.
+struct Part {
+    name: String,
+    data: Vec<u8>,
+}
+
+/// The APKs (and .obb game data) in the given files: .apk files as they are, and every APK inside a
+/// bundle (.apks, .xapk, .apkm, or any .zip of APKs).
+fn parts(files: &[String]) -> Result<(Vec<Part>, Vec<Part>), Error> {
+    let (mut apks, mut obbs) = (Vec::new(), Vec::new());
+    for file in files {
+        let path = Path::new(file);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| file.clone());
+        let lower = name.to_lowercase();
+        if lower.ends_with(".apk") {
+            apks.push(Part { name, data: std::fs::read(path)? });
+            continue;
+        }
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?).map_err(|_| format!("not an app or app bundle: {name}"))?;
+        let mut found = Vec::new();
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| format!("{name}: {e}"))?;
+            if entry.is_dir() {
+                continue;
+            }
+            let inner = entry.name().to_string();
+            let l = inner.to_lowercase();
+            if !(l.ends_with(".apk") || l.ends_with(".obb")) {
+                continue;
+            }
+            let mut data = Vec::with_capacity(entry.size() as usize);
+            std::io::copy(&mut entry, &mut data).map_err(|e| {
+                if e.to_string().to_lowercase().contains("password") || e.to_string().to_lowercase().contains("encrypt") {
+                    "that bundle is encrypted. Download it again (new .apkm files are not), or use its .apk files".to_string()
+                } else {
+                    format!("{name}: {e}")
+                }
+            })?;
+            found.push(Part { name: inner, data });
+        }
+        // bundletool's .apks also carries standalone APKs for old Android: the split ones are enough.
+        let split = found.iter().any(|p| p.name.to_lowercase().ends_with(".apk") && !p.name.starts_with("standalones/"));
+        for p in found {
+            if p.name.to_lowercase().ends_with(".obb") {
+                obbs.push(p);
+            } else if !(split && p.name.starts_with("standalones/")) {
+                apks.push(p);
+            }
+        }
     }
-    let out = shell(&mut conn, &format!("pm install -r -g {remote}; rm -f {remote}")).await?;
+    if apks.is_empty() {
+        return Err("no app (.apk) in that file".into());
+    }
+    Ok((apks, obbs))
+}
+
+/// The processor types a split APK can be made for, as split names spell them.
+const ABIS: [&str; 5] = ["arm64_v8a", "armeabi_v7a", "armeabi", "x86_64", "x86"];
+
+/// The processor type a split APK is for, if it is one of those.
+fn abi_of(name: &str) -> Option<&'static str> {
+    let n = name.to_lowercase().replace('-', "_");
+    let stem = n.trim_end_matches(".apk");
+    ABIS.iter().copied().find(|a| stem.ends_with(&format!(".{a}")) || stem.ends_with(&format!("_{a}")) || stem == *a)
+}
+
+/// Bundles carry one split per processor type: keeps the one this TV runs best (the first of its
+/// ABI list that the bundle has), and drops the others, which Android refuses or never uses.
+fn for_this_tv(apks: Vec<Part>, abilist: &str) -> Vec<Part> {
+    let have: Vec<&str> = apks.iter().filter_map(|p| abi_of(&p.name)).collect();
+    let pick = abilist.split(',').map(|a| a.trim().replace('-', "_")).find(|a| have.iter().any(|h| h == a));
+    match pick {
+        Some(pick) => apks.into_iter().filter(|p| abi_of(&p.name).is_none_or(|a| a == pick)).collect(),
+        None => apks,
+    }
+}
+
+async fn push(conn: &mut Conn, remote: &str, data: &[u8]) -> Result<(), Error> {
+    let mut buf = vec![0u8; 64 << 10];
+    let mut s = sync::open(conn, &mut buf).await.map_err(|e| format!("sync: {e}"))?;
+    s.send(remote, FileMode(0o100644), 0, data).await.map_err(|e| format!("copy: {e}"))?;
+    s.quit().await.map_err(|e| format!("copy: {e}"))?;
+    Ok(())
+}
+
+/// Copies the app to the TV and installs it: one APK as it is, a split app in one install session.
+async fn install(keydir: &str, target: &str, files: &[String]) -> Result<(), Error> {
+    let (apks, obbs) = parts(files)?;
+    let mut conn = connect(keydir, target).await?;
+    let abilist = shell(&mut conn, "getprop ro.product.cpu.abilist").await?;
+    let apks = for_this_tv(apks, &abilist);
+    let dir = "/data/local/tmp/korie-install";
+    shell(&mut conn, &format!("rm -rf {dir}; mkdir -p {dir}")).await?;
+    let mut remote = Vec::new();
+    for (i, p) in apks.iter().enumerate() {
+        let r = format!("{dir}/{i}.apk");
+        push(&mut conn, &r, &p.data).await?;
+        remote.push((r, p.data.len()));
+    }
+    let before = shell(&mut conn, "pm list packages -3").await?;
+    let out = if remote.len() == 1 {
+        shell(&mut conn, &format!("pm install -r -g {}", remote[0].0)).await?
+    } else {
+        // A split app: one install session with every part, committed together.
+        let total: usize = remote.iter().map(|r| r.1).sum();
+        let created = shell(&mut conn, &format!("pm install-create -r -g -S {total}")).await?;
+        let session = created
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|n| !n.is_empty())
+            .ok_or_else(|| format!("install: {}", created.trim()))?
+            .to_string();
+        let mut failed = None;
+        for (i, (r, size)) in remote.iter().enumerate() {
+            let w = shell(&mut conn, &format!("pm install-write -S {size} {session} {i}.apk {r}")).await?;
+            if !w.contains("Success") {
+                failed = Some(w);
+                break;
+            }
+        }
+        match failed {
+            Some(w) => {
+                shell(&mut conn, &format!("pm install-abandon {session}")).await?;
+                w
+            }
+            None => shell(&mut conn, &format!("pm install-commit {session}")).await?,
+        }
+    };
+    shell(&mut conn, &format!("rm -rf {dir}")).await?;
     if !out.contains("Success") {
         return Err(format!("install: {}", out.trim()).into());
     }
-    println!("{}", json!({ "installed": true }));
+    // Which app that was: the one new to the list, else (an update) none to name.
+    let after = shell(&mut conn, "pm list packages -3").await?;
+    let new: Vec<&str> = after.lines().filter(|l| !before.lines().any(|b| b == *l)).map(|l| l.trim().trim_start_matches("package:")).collect();
+    let package = new.first().map(|s| s.to_string());
+    for o in &obbs {
+        // Bundles keep game data as Android/obb/PACKAGE/main.N.PACKAGE.obb.
+        let rel = o.name.trim_start_matches('/');
+        let rel = rel.find("Android/obb/").map(|i| &rel[i..]).unwrap_or(rel);
+        let remote = format!("/sdcard/{rel}");
+        if let Some(parent) = Path::new(&remote).parent() {
+            shell(&mut conn, &format!("mkdir -p '{}'", parent.display())).await?;
+        }
+        push(&mut conn, &remote, &o.data).await?;
+    }
+    println!("{}", json!({ "installed": package, "apks": apks.len(), "obbs": obbs.len() }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(name: &str) -> Part {
+        Part { name: name.into(), data: vec![] }
+    }
+
+    #[test]
+    fn keeps_the_tvs_processor_split() {
+        let apks = vec![
+            part("base.apk"),
+            part("split_config.arm64_v8a.apk"),
+            part("split_config.armeabi_v7a.apk"),
+            part("split_config.x86.apk"),
+            part("split_config.xhdpi.apk"),
+            part("splits/base-arm64_v8a.apk"),
+        ];
+        let kept: Vec<String> = for_this_tv(apks, "armeabi-v7a,armeabi").into_iter().map(|p| p.name).collect();
+        assert_eq!(kept, ["base.apk", "split_config.armeabi_v7a.apk", "split_config.xhdpi.apk"]);
+    }
+
+    #[test]
+    fn no_processor_splits_keeps_all() {
+        let kept = for_this_tv(vec![part("base.apk"), part("split_config.en.apk")], "arm64-v8a");
+        assert_eq!(kept.len(), 2);
+    }
 }
 
 /// Lists what the network announces for a few seconds. Wireless debugging announces

@@ -110,6 +110,31 @@ void main() {
     expect(tv.problem, contains('Cannot disable a protected package: com.google.android.apps.tv.launcherx'));
   });
 
+  test('Install App: a split app\'s files go together, other apps one by one, and says how it went', () async {
+    final link = _AppLink()
+      ..refuse['old.apk'] = 'install: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected]';
+    final tvs = Tvs(link: link)..fetchLatest = false;
+    final tv = Tv('192.168.1.89')..port = 5555..state = TvState.ready;
+    tvs.list.add(tv);
+    await tvs.installApps(tv, ['/d/base.apk', '/d/split_config.arm64_v8a.apk', '/d/split_config.xhdpi.apk']);
+    expect(link.installs, [['/d/base.apk', '/d/split_config.arm64_v8a.apk', '/d/split_config.xhdpi.apk']]);
+    expect(tv.installNote, 'Installed base.apk and 2 more.');
+    expect(tv.installFailed, false);
+    link.installs.clear();
+    await tvs.installApps(tv, ['/d/new.apk', '/d/old.apk', '/d/game.xapk', '/d/notes.txt']);
+    expect(link.installs, [['/d/new.apk'], ['/d/old.apk'], ['/d/game.xapk']]);
+    expect(tv.installNote, 'Installed com.example.app, game.xapk. old.apk: this TV already has a newer version of that app.');
+    expect(tv.installFailed, true);
+    expect(Tvs.installProblem('not an app or app bundle: notes.apks'), 'that file isn\'t an app or an app bundle.');
+    await tvs.installApps(tv, ['/d/notes.txt']);
+    expect(tv.installNote, 'Choose an app: an .apk, .apks, .xapk or .apkm file.');
+  });
+
+  testWidgets('a ready TV has Install App', (t) async {
+    await open(t, [ready('192.168.1.40', all)]);
+    expect(find.text('Install App'), findsOneWidget);
+  });
+
   testWidgets('a TV that needs pairing: the code panel, and Pair before the TV is found', (t) async {
     await open(t, [Tv('192.168.1.40')..state = TvState.needsPairing]);
     expect(find.text('Needs pairing'), findsOneWidget);
@@ -230,9 +255,34 @@ class _Link implements TvLink {
   }
   @override
   Future<void> install(String target, String apk) async {}
+  @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) async => const {};
 }
 
 /// A Google TV: its launcher and setup app on until Korie's Home step turns them off.
+/// A TV that installs apps: records each install, refuses files named in [refuse] with Android's words.
+class _AppLink implements TvLink {
+  final installs = <List<String>>[];
+  final refuse = <String, String>{};
+  @override
+  Future<List<Map<String, Object?>>> discover({int seconds = 4}) async => const [];
+  @override
+  Future<void> pair(String target, String code) async {}
+  @override
+  Future<String> shell(String target, String command) async => '';
+  @override
+  Future<void> install(String target, String apk) async {}
+  @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) async {
+    installs.add(files);
+    for (final f in files) {
+      final r = refuse[f.split('/').last];
+      if (r != null) throw HelperError(r);
+    }
+    return {'installed': files.first.contains('new') ? 'com.example.app' : null, 'apks': files.length};
+  }
+}
+
 class _HomeLink implements TvLink {
   final commands = <String>[];
   bool stockOff = false;
@@ -267,4 +317,6 @@ class _HomeLink implements TvLink {
   }
   @override
   Future<void> install(String target, String apk) async {}
+  @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) async => const {};
 }

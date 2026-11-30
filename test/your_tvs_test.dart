@@ -49,6 +49,9 @@ class FakeTv implements TvLink {
   }
 
   @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) async => const {};
+
+  @override
   Future<void> install(String target, String apk) async {
     calls.add('install $target $apk');
     installed = true;

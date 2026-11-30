@@ -85,6 +85,10 @@ class Tv {
 /// (where Korie is). Without --user, Android lists an app as on while any other profile has it on.
   List<String> stockOn = const [], stockOff = const [];
 
+  /// What the last Install App did ("Installed …" or why not), shown on the card until the next one.
+  String? installNote;
+  bool installFailed = false;
+
   /// What the TV's Home button opens now.
   String? homeNow;
 
@@ -403,6 +407,76 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
           '${why.isEmpty ? '' : ' ($why)'}${failed == null ? '' : ' ($failed)'}';
       notifyListeners();
     }
+  }
+
+  /// The files Install App takes: apps and split-app bundles.
+  static const appFiles = ['apk', 'apks', 'xapk', 'apkm'];
+
+  /// Installs an app from files on this PC (see [TvLink.installApp]): one app per call, so a split
+  /// app's .apk files go together; bundles and single .apk files are installed one after another.
+  Future<void> installApps(Tv t, List<String> files) async {
+    files = [for (final f in files) if (appFiles.contains(f.split('.').last.toLowerCase())) f];
+    if (files.isEmpty) {
+      t.installNote = 'Choose an app: an .apk, .apks, .xapk or .apkm file.';
+      t.installFailed = true;
+      notifyListeners();
+      return;
+    }
+    // Several .apk files at once are one split app if one of them looks like a split part
+    // (split_…, config.…); otherwise each is its own app.
+    final apks = [for (final f in files) if (f.toLowerCase().endsWith('.apk')) f];
+    String base(String f) => f.split(RegExp(r'[\\/]')).last;
+    final split = apks.length > 1 && apks.any((f) => RegExp(r'^(split_|config\.)|\.config\.', caseSensitive: false).hasMatch(base(f)));
+    final jobs = [
+      if (split) apks else for (final f in apks) [f],
+      for (final f in files) if (!f.toLowerCase().endsWith('.apk')) [f],
+    ];
+    final done = <String>[], failed = <String>[];
+    for (final (i, job) in jobs.indexed) {
+      t.doing = jobs.length == 1 ? 'Installing…' : 'Installing ${i + 1} of ${jobs.length}…';
+      t.state = TvState.busy;
+      notifyListeners();
+      final name = jobs.length == 1 && job.length > 1 ? '${base(job.first)} and ${job.length - 1} more' : base(job.first);
+      try {
+        final r = await (await helper).installApp(t.target, job);
+        done.add((r['installed'] as String?) ?? name);
+      } on HelperError catch (e) {
+        failed.add('$name: ${installProblem(e.message)}');
+      } catch (e) {
+        failed.add('$name: $e');
+      }
+    }
+    t.doing = null;
+    t.installFailed = failed.isNotEmpty;
+    t.installNote = [
+      if (done.isNotEmpty) 'Installed ${done.join(', ')}.',
+      ...failed,
+    ].join(' ');
+    await refresh(t);
+  }
+
+  /// What Android's install errors mean, in words.
+  @visibleForTesting
+  static String installProblem(String said) {
+    const words = {
+      'INSTALL_FAILED_VERSION_DOWNGRADE': 'this TV already has a newer version of that app.',
+      'INSTALL_FAILED_UPDATE_INCOMPATIBLE': 'that app is on the TV already, signed by someone else. Uninstall it on the TV first.',
+      'INSTALL_FAILED_NO_MATCHING_ABIS': 'that app isn\'t made for this TV\'s processor.',
+      'INSTALL_FAILED_OLDER_SDK': 'that app needs a newer Android than this TV has.',
+      'INSTALL_FAILED_INSUFFICIENT_STORAGE': 'there isn\'t enough space on the TV.',
+      'INSTALL_FAILED_MISSING_SPLIT': 'that app comes in several parts. Choose all its .apk files at once, or its .apks or .xapk bundle.',
+      'INSTALL_PARSE_FAILED_NO_CERTIFICATES': 'that file isn\'t a signed app.',
+      'INSTALL_PARSE_FAILED_NOT_APK': 'that file isn\'t an app.',
+      'INSTALL_FAILED_INVALID_APK': 'Android says that app is broken or incomplete.',
+      'INSTALL_FAILED_USER_RESTRICTED': 'the TV doesn\'t allow installing apps this way.',
+      'not an app or app bundle': 'that file isn\'t an app or an app bundle.',
+      'no app (.apk) in that file': 'there\'s no app (.apk) in that file.',
+      'that bundle is encrypted': 'that bundle is encrypted. Download it again (new .apkm files are not), or use its .apk files.',
+    };
+    for (final w in words.entries) {
+      if (said.contains(w.key)) return w.value;
+    }
+    return said.replaceFirst(RegExp(r'^install: '), 'Android said: ');
   }
 
   /// Turns the TV's own home screen back on (Korie stays installed): the way back when Korie is
