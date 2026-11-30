@@ -128,13 +128,13 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
      * Same list as stockHome in lib/desktop/tvs.dart.
      */
     private val stockHome = listOf(
-        "com.google.android.apps.tv.launcherx",
         "com.google.android.tungsten.setupwraith",
+        "com.google.android.apps.tv.launcherx",
         "com.google.android.tvlauncher",
     )
 
-    /** The home screens themselves (not Google TV's setup app, which some TVs keep on): this TV's still on. */
-    private fun stockHomeOn(): List<String> = listOf("com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher").filter {
+    /** The ones this TV has and are still on. */
+    private fun stockHomeOn(): List<String> = stockHome.filter {
         try { app.packageManager.getApplicationInfo(it, 0).enabled } catch (e: PackageManager.NameNotFoundException) { false }
     }
 
@@ -147,7 +147,7 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
         val home = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)
         return mapOf(
             "accessibility" to (KoriePower.instance != null || access.split(":").any { it.startsWith("$pkg/") }),
-            // Home opens Korie only once the TV's own home screen is off as well.
+            // Home opens Korie only once all of the TV's own home apps are off.
             "home" to (home?.activityInfo?.packageName == pkg && stockHomeOn().isEmpty()),
             "notifications" to listeners.split(":").any { it.startsWith("$pkg/") },
             "location" to granted(android.Manifest.permission.ACCESS_FINE_LOCATION),
@@ -243,8 +243,13 @@ class KorieAdb private constructor(private val app: Context) : AbsAdbConnectionM
             // Korie as Home first, and only if that worked the TV's own home apps off: the other way
             // round the TV is left with no home screen.
             "home" to listOf(
-                "cmd package set-home-activity $pkg/.MainActivity && " +
-                    "for p in ${stockHome.joinToString(" ")}; do pm list packages -e | grep -qx \"package:\$p\" && pm disable-user --user 0 \$p; done",
+                // Korie as Home first, and only if that worked the TV's own home apps off (the other
+                // way round the TV is left with no home screen): the setup app first, every one the TV
+                // has, then twice more after a moment for any that something turned back on.
+                "cmd package set-home-activity $pkg/.MainActivity && { " +
+                    "for p in ${stockHome.joinToString(" ")}; do pm path \$p >/dev/null 2>&1 && pm disable-user --user 0 \$p; done; " +
+                    "for i in 1 2; do sleep 2; for p in ${stockHome.joinToString(" ")}; do " +
+                    "pm list packages -e --user 0 | grep -qx \"package:\$p\" && pm disable-user --user 0 \$p; done; done; }; true",
             ),
             "notifications" to listOf("cmd notification allow_listener $listener"),
             "location" to listOf(

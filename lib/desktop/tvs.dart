@@ -10,12 +10,13 @@ import 'helper.dart';
 
 const korie = 'io.github.mightyx3n.korie';
 
-/// The TV's own home apps, which keep Home from opening Korie on most TVs: Google TV's launcher and
-/// its setup app (which turns the launcher back on when it alone is off), and Android TV's launcher
-/// (the Shield's too). Korie's Home step turns off the ones a TV has; Restore turns them back on.
+/// The TV's own home apps, which keep Home from opening Korie on most TVs: Google TV's setup app
+/// (which turns Google TV Home back on if it is left on), Google TV Home, and Android TV's launcher
+/// (the Shield's too). In this order: the setup app goes off first, so nothing is left to turn the
+/// launcher back on. Korie's Home step turns off the ones a TV has; Restore turns them back on.
 const stockHome = [
-  'com.google.android.apps.tv.launcherx',
   'com.google.android.tungsten.setupwraith',
+  'com.google.android.apps.tv.launcherx',
   'com.google.android.tvlauncher',
 ];
 
@@ -26,17 +27,16 @@ const stockHomeNames = {
   'com.google.android.tvlauncher': 'Android TV Home',
 };
 
-/// The home screens themselves: Korie is Home once these are off. Google TV's setup app is turned
-/// off too where Android lets it, but some TVs keep it on, and Home still opens Korie then.
-const stockLaunchers = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'];
+/// Set Korie as Home first, and only if that worked turn the TV's own home apps off (the other way
+/// round the TV is left with no home screen at all): every one the TV has, then twice more after a
+/// moment, for any that something turned straight back on.
+final homeCommand = 'cmd package set-home-activity $korie/.MainActivity && { '
+    'for p in ${stockHome.join(' ')}; do pm path \$p >/dev/null 2>&1 && pm disable-user --user 0 \$p; done; '
+    'for i in 1 2; do sleep 2; for p in ${stockHome.join(' ')}; do '
+    'pm list packages -e --user 0 | grep -qx "package:\$p" && echo "\$p was on again" && pm disable-user --user 0 \$p; done; done; }; true';
 
-/// Set Korie as Home first, and only if that worked turn the TV's own home apps off: the other
-/// way round the TV is left with no home screen at all.
-final homeCommand = 'cmd package set-home-activity $korie/.MainActivity && '
-    'for p in ${stockHome.join(' ')}; do pm list packages -e | grep -qx "package:\$p" && pm disable-user --user 0 \$p; done';
-
-/// Turns the TV's own home apps back on.
-final restoreHomeCommand = 'for p in ${stockHome.join(' ')}; do pm list packages -d | grep -qx "package:\$p" && pm enable \$p; done';
+/// Turns the TV's own home apps back on: the launcher first, then the setup app.
+final restoreHomeCommand = 'for p in ${stockHome.reversed.join(' ')}; do pm path \$p >/dev/null 2>&1 && pm enable --user 0 \$p; done; true';
 
 /// The eight permissions, in the order the desktop shows them (mockup 7).
 const desktopPermissions = [
@@ -81,14 +81,12 @@ class Tv {
   /// The accessibility services already on, kept when Korie's is added.
   String accessibilityNow = '';
 
-  /// The TV's own home apps ([stockHome]) it has, still on and turned off.
+  /// The TV's own home apps ([stockHome]) it has, still on and turned off, for the TV's main user
+/// (where Korie is). Without --user, Android lists an app as on while any other profile has it on.
   List<String> stockOn = const [], stockOff = const [];
 
   /// What the TV's Home button opens now.
   String? homeNow;
-
-  /// Korie is Home, but the TV kept Google TV's setup app on (it can turn its home screen back on).
-  bool get setupKeptOn => status['home'] == true && stockOn.contains('com.google.android.tungsten.setupwraith');
 
   String get target => '$host:${port ?? 5555}';
   int get missing => status.values.where((v) => !v).length;
@@ -250,6 +248,9 @@ class Tvs extends ChangeNotifier {
     await refresh(t);
   }
 
+  @visibleForTesting
+  static String get statusCommand => _statusCommand;
+
   static final _statusCommand = '''
 echo "model=\$(getprop ro.product.model)"
 echo "name=\$(settings get global device_name)"
@@ -263,8 +264,8 @@ echo "lis=\$(settings get secure enabled_notification_listeners)"
 echo "home=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n1)"
 echo "install=\$(appops get $korie REQUEST_INSTALL_PACKAGES 2>/dev/null)"
 echo "restricted=\$(appops get $korie ACCESS_RESTRICTED_SETTINGS 2>/dev/null)"
-echo "stockon=\$(pm list packages -e 2>/dev/null | sed 's/^package://' | grep -xE '${stockHome.join('|').replaceAll('.', r'\.')}' | tr '\\n' ' ')"
-echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -xE '${stockHome.join('|').replaceAll('.', r'\.')}' | tr '\\n' ' ')"
+echo "stockon=\$(pm list packages -e --user 0 2>/dev/null | sed 's/^package://' | grep -xE '${stockHome.join('|').replaceAll('.', r'\.')}' | tr '\\n' ' ')"
+echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://' | grep -xE '${stockHome.join('|').replaceAll('.', r'\.')}' | tr '\\n' ' ')"
 ''';
 
   /// Reads the TV's name, Korie's version and the eight permissions.
@@ -329,7 +330,8 @@ echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -
       'secure': perms.contains('WRITE_SECURE_SETTINGS:granted=true'),
       'accessibility': (v['acc'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
       // Home opens Korie only once the TV's own home apps are off as well.
-      'home': (v['home'] ?? '').startsWith('$korie/') && !t.stockOn.any(stockLaunchers.contains),
+      // Home opens Korie only once all of the TV's own home apps are off.
+      'home': (v['home'] ?? '').startsWith('$korie/') && t.stockOn.isEmpty,
       'notifications': (v['lis'] ?? '').split(':').any((s) => s.startsWith('$korie/')),
       'location': perms.contains('ACCESS_FINE_LOCATION:granted=true'),
       'listings': perms.contains('READ_TV_LISTINGS:granted=true'),
@@ -393,7 +395,7 @@ echo "stockoff=\$(pm list packages -d 2>/dev/null | sed 's/^package://' | grep -
     if (t.state == TvState.ready && t.missing > 0) {
       final no = [for (final (k, n) in desktopPermissions) if (t.status[k] == false) n];
       final why = {for (final (k, _) in desktopPermissions) if (t.status[k] == false && said[k] != null) said[k]!}.join(' ');
-      final stillOn = [for (final p in t.stockOn) if (stockLaunchers.contains(p)) stockHomeNames[p] ?? p];
+      final stillOn = [for (final p in t.stockOn) stockHomeNames[p] ?? p];
       t.problem = 'Android said no to ${no.join(', ')}.'
           '${t.status['home'] == false && stillOn.isNotEmpty ? ' Still on: ${stillOn.join(', ')}.' : ''}'
           '${t.status['home'] == false && stillOn.isEmpty && t.homeNow != null ? ' Home opens ${t.homeNow}.' : ''}'

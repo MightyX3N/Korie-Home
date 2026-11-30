@@ -74,17 +74,28 @@ void main() {
     expect(find.text('Allow Everything'), findsOneWidget);
   });
 
-  test('a TV that keeps Google TV setup on: Korie is still Home, with a note', () async {
+  test('a TV that keeps Google TV setup on: not Home yet, and says so', () async {
     final link = _HomeLink()..keeps = 'com.google.android.tungsten.setupwraith';
     final tvs = Tvs(link: link)..fetchLatest = false;
     final tv = Tv('192.168.1.89')..port = 5555;
     tvs.list.add(tv);
     await tvs.connect(tv);
     await tvs.allowEverything(tv);
-    expect(tv.status['home'], true);
-    expect(tv.missing, 0);
-    expect(tv.setupKeptOn, true);
-    expect(tv.stockOff, ['com.google.android.apps.tv.launcherx']);
+    expect(tv.status['home'], false);
+    expect(tv.problem, contains('Still on: Google TV setup.'));
+  });
+
+  test('the TV\'s own home apps are checked for the main user only (other profiles keep theirs on)', () {
+    expect(Tvs.statusCommand, contains('pm list packages -e --user 0'));
+    expect(Tvs.statusCommand, contains('pm list packages -d --user 0'));
+    expect(homeCommand, contains('pm list packages -e --user 0'));
+    expect(restoreHomeCommand, contains('pm enable --user 0'));
+  });
+
+  test('the Home step turns the setup app off before the launcher, and only after Korie is Home', () {
+    expect(homeCommand.startsWith('cmd package set-home-activity $korie/.MainActivity && {'), true);
+    expect(homeCommand.indexOf('setupwraith'), lessThan(homeCommand.indexOf('launcherx')));
+    expect(restoreHomeCommand.indexOf('launcherx'), lessThan(restoreHomeCommand.indexOf('setupwraith')));
   });
 
   test('a TV that keeps its launcher on: says which, and all Android said', () async {
