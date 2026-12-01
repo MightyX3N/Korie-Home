@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_ask.dart';
 import 'helper.dart';
 
 const korie = 'io.github.mightyx3n.korie';
@@ -93,7 +94,16 @@ class Tv {
   String? homeNow;
 
   String get target => '$host:${port ?? 5555}';
-  int get missing => status.values.where((v) => !v).length;
+  /// Another home screen app chosen as Home on purpose (Install App › Set as Home): Korie isn't
+  /// Home, and that isn't counted as missing. Updating Korie (or Allow Everything) makes Korie Home again.
+  String? get otherHome {
+    final h = homeNow;
+    if (h == null || h.startsWith('$korie/') || stockOn.isNotEmpty) return null;
+    if (h.startsWith('android/') || h.contains('FallbackHome') || h.contains('ResolverActivity')) return null;
+    return h.split('/').first;
+  }
+
+  int get missing => status.entries.where((e) => !e.value && !(e.key == 'home' && otherHome != null)).length;
 }
 
 /// Korie desktop's list of TVs: found on the network or added by address, checked over adb.
@@ -409,6 +419,10 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
     }
   }
 
+  /// Asks which permissions to give an installed app (and whether to make it Home); true to give
+  /// what's ticked. Korie desktop shows a dialog; without one, nothing is given.
+  Future<bool> Function(Tv tv, AppAsk ask)? ask;
+
   /// The files Install App takes: apps and split-app bundles.
   static const appFiles = ['apk', 'apks', 'xapk', 'apkm'];
 
@@ -440,7 +454,19 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
       final name = jobs.length == 1 && job.length > 1 ? '${base(job.first)} and ${job.length - 1} more' : base(job.first);
       try {
         final r = await (await helper).installApp(t.target, job);
-        done.add((r['installed'] as String?) ?? name);
+        final package = r['installed'] as String?;
+        var said = package ?? name;
+        if (package != null && ask != null) {
+          // Nothing was granted by the install: read what it asks for, and ask.
+          final info = AppAsk.parse(package, await (await helper).shell(t.target, AppAsk.command(package)));
+          if (!info.empty && await ask!(t, info)) {
+            final cmd = info.grantCommand();
+            if (cmd.isNotEmpty) await (await helper).shell(t.target, cmd);
+            final n = info.permissions.where((p) => p.allow).length;
+            said = '$package${n > 0 ? ' (allowed $n)' : ''}${info.makeHome ? ', now Home' : ''}';
+          }
+        }
+        done.add(said);
       } on HelperError catch (e) {
         failed.add('$name: ${installProblem(e.message)}');
       } catch (e) {
@@ -534,7 +560,7 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
         t.problem = null;
         t.doing = null;
         await refresh(t);
-        if (t.state == TvState.ready && t.missing > 0) await allowEverything(t);
+        if (t.state == TvState.ready && (t.missing > 0 || t.otherHome != null)) await allowEverything(t);
         return;
       }
       final dir = await getApplicationSupportDirectory();
@@ -557,7 +583,8 @@ echo "stockoff=\$(pm list packages -d --user 0 2>/dev/null | sed 's/^package://'
     }
     t.doing = null;
     await refresh(t);
-    // Installed or updated: straight on to allowing everything.
-    if (t.state == TvState.ready && t.missing > 0) await allowEverything(t);
+    // Installed or updated: straight on to allowing everything (which makes Korie Home again if
+    // another app was made Home).
+    if (t.state == TvState.ready && (t.missing > 0 || t.otherHome != null)) await allowEverything(t);
   }
 }

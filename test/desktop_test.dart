@@ -135,6 +135,33 @@ void main() {
     expect(find.text('Install App'), findsOneWidget);
   });
 
+  testWidgets('another app made Home on purpose: a grey Home chip, not something missing', (t) async {
+    final tv = ready('192.168.1.40', {...all, 'home': false})
+      ..homeNow = 'com.spocky.projengmenu/.ui.home.MainActivity'
+      ..stockOff = ['com.google.android.apps.tv.launcherx'];
+    await open(t, [tv]);
+    expect(tv.otherHome, 'com.spocky.projengmenu');
+    expect(tv.missing, 0);
+    expect(find.text('All allowed'), findsOneWidget);
+    expect(find.text('Home: com.spocky.projengmenu'), findsOneWidget);
+    expect(find.text('Korie as Home'), findsNothing);
+  });
+
+  test('updating Korie makes Korie Home again when another app was made Home', () async {
+    final link = _OtherHomeLink();
+    final tvs = Tvs(link: link)
+      ..fetchLatest = false
+      ..latest = {'version': '2.27', 'code': 81, 'apk': 'self'};
+    final tv = Tv('192.168.1.89')..port = 5555;
+    tvs.list.add(tv);
+    await tvs.connect(tv);
+    expect(tv.otherHome, 't.perm');
+    await tvs.installKorie(tv);
+    expect(link.commands, contains(homeCommand));
+    expect(tv.otherHome, isNull);
+    expect(tv.status['home'], true);
+  });
+
   testWidgets('a TV that needs pairing: the code panel, and Pair before the TV is found', (t) async {
     await open(t, [Tv('192.168.1.40')..state = TvState.needsPairing]);
     expect(find.text('Needs pairing'), findsOneWidget);
@@ -319,4 +346,30 @@ class _HomeLink implements TvLink {
   Future<void> install(String target, String apk) async {}
   @override
   Future<Map<String, Object?>> installApp(String target, List<String> files) async => const {};
+}
+
+/// A TV where another home screen app was made Home: Korie's Home step makes Korie Home again.
+class _OtherHomeLink implements TvLink {
+  final commands = <String>[];
+  bool korieHome = false;
+  @override
+  Future<List<Map<String, Object?>>> discover({int seconds = 4}) async => const [];
+  @override
+  Future<void> pair(String target, String code) async {}
+  @override
+  Future<void> install(String target, String apk) async {}
+  @override
+  Future<Map<String, Object?>> installApp(String target, List<String> files) async => const {};
+  @override
+  Future<String> shell(String target, String command) async {
+    commands.add(command);
+    const k = 'io.github.mightyx3n.korie';
+    if (command == homeCommand) korieHome = true;
+    if (!command.contains('echo "model=')) return '';
+    return 'model=Google TV Streamer\nname=Living Room\nsdk=34\nversion=2.26\ncode=80\n'
+        'perms=android.permission.ACCESS_FINE_LOCATION:granted=true android.permission.READ_TV_LISTINGS:granted=true android.permission.WRITE_SECURE_SETTINGS:granted=true\n'
+        'acc=$k/$k.KoriePower\nlis=$k/$k.KorieNotifications\nhome=${korieHome ? '$k/.MainActivity' : 't.perm/.Main'}\n'
+        'install=REQUEST_INSTALL_PACKAGES: allow\nrestricted=ACCESS_RESTRICTED_SETTINGS: allow\n'
+        'stockon=\nstockoff=com.google.android.apps.tv.launcherx\n';
+  }
 }

@@ -16,7 +16,8 @@
 //!   korie-adb install KEYDIR HOST:PORT FILE...
 //!       Installs one app on the TV (keeps its data): an .apk, the .apk files of a split app, or a
 //!       split-app bundle (.apks from SAI or bundletool, .xapk, .apkm). A bundle's game data (.obb)
-//!       goes to the TV's Android/obb. Prints {"installed": PACKAGE-OR-NULL, "apks": N}.
+//!       goes to the TV's Android/obb. Grants nothing: Korie desktop asks which permissions to give.
+//!       Prints {"installed": PACKAGE, "apks": N, "obbs": N}.
 
 use std::path::Path;
 use std::time::Duration;
@@ -179,6 +180,23 @@ fn parts(files: &[String]) -> Result<(Vec<Part>, Vec<Part>), Error> {
     Ok((apks, obbs))
 }
 
+/// The app an APK belongs to and whether it is a split part: from its AndroidManifest.xml
+/// (Android's binary XML, read with axmldecoder, MIT/Apache-2.0).
+fn manifest_of(apk: &[u8]) -> Option<(String, bool)> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(apk)).ok()?;
+    let mut entry = zip.by_name("AndroidManifest.xml").ok()?;
+    let mut data = Vec::new();
+    std::io::copy(&mut entry, &mut data).ok()?;
+    let doc = axmldecoder::parse(&data).ok()?;
+    match doc.get_root() {
+        Some(axmldecoder::Node::Element(e)) => {
+            let a = e.get_attributes();
+            Some((a.get("package")?.clone(), a.contains_key("split")))
+        }
+        _ => None,
+    }
+}
+
 /// The processor types a split APK can be made for, as split names spell them.
 const ABIS: [&str; 5] = ["arm64_v8a", "armeabi_v7a", "armeabi", "x86_64", "x86"];
 
@@ -222,13 +240,17 @@ async fn install(keydir: &str, target: &str, files: &[String]) -> Result<(), Err
         push(&mut conn, &r, &p.data).await?;
         remote.push((r, p.data.len()));
     }
-    let before = shell(&mut conn, "pm list packages -3").await?;
+    // The app's package, from its base APK (the one that isn't a split part).
+    let package = apks.iter().filter_map(|p| manifest_of(&p.data)).find(|(_, split)| !split).or_else(|| apks.iter().find_map(|p| manifest_of(&p.data))).map(|(p, _)| p);
+    // Korie itself gets its permissions as before (Allow Everything gives the rest); other apps get
+    // none here: Korie desktop asks which to give.
+    let grant = if package.as_deref() == Some("io.github.mightyx3n.korie") { " -g" } else { "" };
     let out = if remote.len() == 1 {
-        shell(&mut conn, &format!("pm install -r -g {}", remote[0].0)).await?
+        shell(&mut conn, &format!("pm install -r{grant} {}", remote[0].0)).await?
     } else {
         // A split app: one install session with every part, committed together.
         let total: usize = remote.iter().map(|r| r.1).sum();
-        let created = shell(&mut conn, &format!("pm install-create -r -g -S {total}")).await?;
+        let created = shell(&mut conn, &format!("pm install-create -r{grant} -S {total}")).await?;
         let session = created
             .split(|c: char| !c.is_ascii_digit())
             .find(|n| !n.is_empty())
@@ -254,10 +276,6 @@ async fn install(keydir: &str, target: &str, files: &[String]) -> Result<(), Err
     if !out.contains("Success") {
         return Err(format!("install: {}", out.trim()).into());
     }
-    // Which app that was: the one new to the list, else (an update) none to name.
-    let after = shell(&mut conn, "pm list packages -3").await?;
-    let new: Vec<&str> = after.lines().filter(|l| !before.lines().any(|b| b == *l)).map(|l| l.trim().trim_start_matches("package:")).collect();
-    let package = new.first().map(|s| s.to_string());
     for o in &obbs {
         // Bundles keep game data as Android/obb/PACKAGE/main.N.PACKAGE.obb.
         let rel = o.name.trim_start_matches('/');
