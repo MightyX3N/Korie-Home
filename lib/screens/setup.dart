@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../android.dart';
+import '../car/car.dart';
 import '../places.dart';
 import '../store.dart';
 import '../ui/ask.dart';
@@ -37,7 +38,7 @@ class Setup extends StatefulWidget {
 }
 
 const _back = '\u0000back';
-const _dots = 7;
+const _dots = 8;
 
 class _SetupState extends State<Setup> {
   Store get store => widget.store;
@@ -87,10 +88,11 @@ class _SetupState extends State<Setup> {
       final r = switch (step) {
         0 => await welcome(),
         1 => await korieProfile(),
-        2 => await lookPage(),
-        3 => await homeScreenPage(),
-        4 => await locationPage(),
-        5 => await setHomePage(),
+        2 => await wherePage(),
+        3 => await lookPage(),
+        4 => await homeScreenPage(),
+        5 => await locationPage(),
+        6 => await setHomePage(),
         _ => await donePage(),
       };
       if (!mounted) return;
@@ -103,7 +105,7 @@ class _SetupState extends State<Setup> {
         step--;
         continue;
       }
-      if (step == 6) return finish();
+      if (step == 7) return finish();
       step++;
     }
   }
@@ -154,6 +156,34 @@ class _SetupState extends State<Setup> {
     }
   }
 
+  // ------------------------------------------------------------------ 3 where
+
+  /// A TV or a car: picked by itself (a car has GPS), changeable here and in Settings › Car.
+  Future<String> wherePage() async {
+    final car = Car.instance;
+    await car.start();
+    while (true) {
+      if (!mounted) return _back;
+      final inCar = car.isCar(store);
+      final h = MediaQuery.sizeOf(context).height;
+      final rows = [
+        SetupRow('car', 'In a Car', sub: 'Map behind your apps, navigation, made for touch', check: inCar, leading: Icon(Icons.directions_car_outlined, size: h * 26 / 720)),
+        SetupRow('tv', 'On a TV', sub: 'For a remote, with what you are watching behind your apps', check: !inCar, leading: Icon(Icons.tv_rounded, size: h * 26 / 720)),
+        const SetupRow('next', 'Continue'),
+      ];
+      final why = car.gps
+          ? 'This device has GPS, so In a Car is picked.'
+          : (car.drove ? 'This device has been driven, so In a Car is picked.' : 'This device has no GPS, so On a TV is picked.');
+      final r = await show(_Spec(2, 'Where Is Korie?', rows, message: '$why You can change it later in Settings.', focusId: focused ?? (inCar ? 'car' : 'tv')));
+      if (r == _back || r == 'next') return r;
+      focused = r;
+      // What Korie picked by itself stays automatic; the other one is the person's choice.
+      final auto = car.gps || car.drove;
+      store.setLayout(r == 'car' ? (auto ? 'auto' : 'car') : (auto ? 'tv' : 'auto'));
+      if (r == 'car' && Android.on && await Android.askPreciseLocation()) store.setLocation({'mode': 'device'});
+    }
+  }
+
   // ------------------------------------------------------------------ 4 look
 
   Future<String> lookPage() async {
@@ -162,7 +192,7 @@ class _SetupState extends State<Setup> {
       final rows = [for (final w in Store.wallpapers) SetupRow('w:$w', w, check: store.wallpaper == w), const SetupRow('next', 'Continue')];
       final completer = show(
         _Spec(
-          2,
+          3,
           'Choose a Look',
           rows,
           message: 'The background behind your apps when nothing is playing.',
@@ -173,7 +203,7 @@ class _SetupState extends State<Setup> {
       _onFocusRow = (id) {
         if (id.startsWith('w:') && id.substring(2) != showing) {
           showing = id.substring(2);
-          setState(() => spec = _Spec(2, spec!.title, spec!.rows, message: spec!.message, background: wallpaperGradient(showing!), focusId: id));
+          setState(() => spec = _Spec(3, spec!.title, spec!.rows, message: spec!.message, background: wallpaperGradient(showing!), focusId: id));
         }
       };
       final r = await completer;
@@ -200,7 +230,7 @@ class _SetupState extends State<Setup> {
         if (Android.on) SetupRow('corner', 'Now Playing in the Corner', sub: 'Music, radio and videos playing in other apps', value: corner ? null : 'Allow ›', check: corner),
         const SetupRow('next', 'Continue'),
       ];
-      final r = await show(_Spec(3, 'Your Home Screen', rows, message: 'What shows behind your apps and in the top-right corner.', focusId: focused));
+      final r = await show(_Spec(4, 'Your Home Screen', rows, message: 'What shows behind your apps and in the top-right corner.', focusId: focused));
       if (r == _back || r == 'next') return r;
       focused = r;
       switch (r) {
@@ -232,7 +262,7 @@ class _SetupState extends State<Setup> {
         SetupRow('ip', 'Not Now', sub: 'Korie uses the rough area from your internet address', check: mode == 'ip'),
         const SetupRow('next', 'Continue'),
       ];
-      final r = await show(_Spec(4, 'Your Location', rows, message: 'Used for the weather, the map and local radio stations. It stays on this device.', focusId: focused));
+      final r = await show(_Spec(5, 'Your Location', rows, message: 'Used for the weather, the map and local radio stations. It stays on this device.', focusId: focused));
       if (r == _back || r == 'next') return r;
       focused = r;
       if (!mounted) return _back;
@@ -271,7 +301,7 @@ class _SetupState extends State<Setup> {
         SetupRow('home', 'Set Korie as Home', value: isHome ? null : 'Set Up ›', check: isHome),
         const SetupRow('next', 'Continue'),
       ];
-      final r = await show(_Spec(5, 'Use Korie for Home', rows, message: 'So the Home button on your remote opens Korie.', focusId: focused));
+      final r = await show(_Spec(6, 'Use Korie for Home', rows, message: 'So the Home button on your remote opens Korie.', focusId: focused));
       if (r == _back || r == 'next') return r;
       focused = r;
       if (!isHome) await Android.askDefaultHome();
@@ -281,7 +311,7 @@ class _SetupState extends State<Setup> {
   // ------------------------------------------------------------------ 8 done
 
   Future<String> donePage() => show(
-    _Spec(6, 'You’re All Set', [SetupRow('go', widget.again ? 'Back to Settings' : 'Go to Home')], message: 'Korie is ready. Hold OK on any app for options.'),
+    _Spec(7, 'You’re All Set', [SetupRow('go', widget.again ? 'Back to Settings' : 'Go to Home')], message: 'Korie is ready. Hold OK on any app for options.'),
   );
 
   @override

@@ -179,7 +179,7 @@ class _Row extends StatelessWidget {
               opacity: r.enabled ? 1 : 0.45,
               child: Row(
                 children: [
-                  if (r.leading != null) ...[r.leading!, SizedBox(width: m(14))],
+                  if (r.leading != null) ...[IconTheme.merge(data: IconThemeData(color: fg), child: r.leading!), SizedBox(width: m(14))],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

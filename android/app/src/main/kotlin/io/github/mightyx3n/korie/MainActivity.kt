@@ -30,6 +30,7 @@ import java.util.concurrent.Executors
  * provider (other apps' Continue Watching lists and their own home-screen rows).
  */
 class MainActivity : FlutterActivity() {
+    private var car: KorieCar? = null
     companion object {
         private var current: MainActivity? = null
         /** The last update Android would not install: its status and message (for the island). */
@@ -210,6 +211,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         homeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "korie/home")
+        car = KorieCar(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         flutterEngine.platformViewsController.registry.registerViewFactory("korie/web", KorieWebViewFactory(flutterEngine.dartExecutor.binaryMessenger))
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -224,6 +226,15 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         openedAsHome = intent?.hasCategory(Intent.CATEGORY_HOME) == true
+        // Korie draws its own focus. On phones, tablets and car boxes Android otherwise draws its
+        // keyboard-focus frame around the whole screen once a remote or controller key is used.
+        if (Build.VERSION.SDK_INT >= 26) {
+            window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, v -> v?.defaultFocusHighlightEnabled = false }
+        }
+        // On a touchscreen Android keeps the first remote/controller press after a touch for itself
+        // (it only leaves touch mode, as native apps do to show where focus is). Tell Korie, so that
+        // press shows the focused app the same way.
+        window.decorView.viewTreeObserver.addOnTouchModeChangeListener { touch -> if (!touch) channel?.invokeMethod("keysUsed", null) }
     }
 
     override fun onResume() {
@@ -233,6 +244,22 @@ class MainActivity : FlutterActivity() {
         if (app.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             Thread { try { KorieAdb.of(app).repair() } catch (e: Exception) { } }.start()
         }
+    }
+
+    /**
+     * A game controller works like the remote: B is Back and A is OK, everywhere in Korie (pages,
+     * menus, the browser). Android itself only turns an unused B into Back for apps that answer
+     * key presses at once; Flutter answers later, so without this B did nothing.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_BUTTON_B -> android.view.KeyEvent.KEYCODE_BACK
+            android.view.KeyEvent.KEYCODE_BUTTON_A -> android.view.KeyEvent.KEYCODE_DPAD_CENTER
+            else -> return super.dispatchKeyEvent(event)
+        }
+        val e = android.view.KeyEvent(event.downTime, event.eventTime, event.action, code, event.repeatCount,
+            event.metaState, event.deviceId, event.scanCode, event.flags, event.source)
+        return super.dispatchKeyEvent(e)
     }
 
     /** Home pressed while Korie is already in front: tell Flutter to go back to the dock. */
@@ -549,6 +576,7 @@ class MainActivity : FlutterActivity() {
         when (action) {
             "toggle" -> if (c.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING) t.pause() else t.play()
             "stop" -> t.stop()
+            "next" -> t.skipToNext()
             "open" -> {
                 val i = c.sessionActivity
                 if (i != null) try { i.send(); return true } catch (_: Exception) {}

@@ -10,3 +10,11 @@
 # Bouncy Castle: Korie's adb certificate.
 -keep class org.bouncycastle.** { *; }
 -dontwarn org.bouncycastle.**
+# Navigation (KorieCar): Ferrostar's core is Rust, reached through JNA with generated bindings
+# that are looked up by name.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class uniffi.** { *; }
+-keep class com.stadiamaps.ferrostar.** { *; }
+-dontwarn java.awt.**
+-dontwarn com.sun.jna.**

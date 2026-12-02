@@ -44,6 +44,7 @@ class Store extends ChangeNotifier {
   static const browserId = 'korie.browser';
   static const storeId = 'korie.store';
   static const radioId = 'korie.radio';
+  static const mapsId = 'korie.maps';
 
   static Future<Store> open() async {
     final s = Store._(await SharedPreferences.getInstance());
@@ -227,6 +228,66 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------------------------- in a car
+
+  /// TV or car layout: auto (a car when the device has GPS or has been driven), car or tv.
+  String get layout => _p.getString('car.layout') ?? 'auto';
+  void setLayout(String v) {
+    _p.setString('car.layout', v);
+    notifyListeners();
+  }
+
+  /// The map behind the apps on Home: always, or only during a route.
+  bool get mapAlways => _p.getBool('car.mapAlways') ?? true;
+  void setMapAlways(bool v) {
+    _p.setBool('car.mapAlways', v);
+    notifyListeners();
+  }
+
+  /// Navigation reads out the turns.
+  bool get voice => _p.getBool('car.voice') ?? true;
+  void setVoice(bool v) {
+    _p.setBool('car.voice', v);
+    notifyListeners();
+  }
+
+  /// Android's navigation bar stays hidden (swipe up from the bottom edge to show it).
+  bool get hideNavBar => _p.getBool('car.hideNavBar') ?? true;
+  void setHideNavBar(bool v) {
+    _p.setBool('car.hideNavBar', v);
+    notifyListeners();
+  }
+
+  /// The map's colours: auto (dark after sunset, light in the day), dark or light.
+  String get mapColours => _p.getString('car.mapColours') ?? 'auto';
+  void setMapColours(String v) {
+    _p.setString('car.mapColours', v);
+    notifyListeners();
+  }
+
+  /// Maps' saved places: home and work, {name, detail, lat, lon}.
+  Map<String, Object?>? savedPlace(String which) {
+    final raw = _p.getString('car.place.$which');
+    return raw == null ? null : (jsonDecode(raw) as Map).cast<String, Object?>();
+  }
+
+  void setSavedPlace(String which, Map<String, Object?>? v) {
+    v == null ? _p.remove('car.place.$which') : _p.setString('car.place.$which', jsonEncode(v));
+    notifyListeners();
+  }
+
+  /// Places navigated to, the latest first (at most 8).
+  List<Map<String, Object?>> get recentPlaces => [
+    for (final s in _p.getStringList('car.recent') ?? const <String>[]) (jsonDecode(s) as Map).cast<String, Object?>(),
+  ];
+
+  void addRecentPlace(Map<String, Object?> v) {
+    final key = '${v['name']}|${v['lat']}|${v['lon']}';
+    final list = recentPlaces.where((p) => '${p['name']}|${p['lat']}|${p['lon']}' != key).toList();
+    _p.setStringList('car.recent', [jsonEncode(v), ...list.take(7).map(jsonEncode)]);
+    notifyListeners();
+  }
+
   void recolourProfile(Profile p) {
     p.color = (p.color + 1) % 8;
     _saveProfiles();
@@ -256,8 +317,12 @@ class Store extends ChangeNotifier {
     final saved = [for (final id in _p.getStringList(_k('order')) ?? const <String>[]) id == 'addon:radio' ? radioId : id].where(ids.contains).toList();
     final rest = apps.where((a) => !saved.contains(a.id)).toList()..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
     // The Store starts as the first app in the dock; the user can move it anywhere after that.
-    final tv = rest.any((a) => a.id == storeId) && !_p.containsKey(_k('order.store')) ? [storeId] : const <String>[];
-    return [...tv, ...saved, ...rest.map((a) => a.id).where((id) => !tv.contains(id))];
+    // In a car Maps and Radio start first instead.
+    final car = rest.any((a) => a.id == mapsId);
+    final front = car
+        ? [for (final id in [mapsId, radioId]) if (rest.any((a) => a.id == id)) id]
+        : (rest.any((a) => a.id == storeId) && !_p.containsKey(_k('order.store')) ? [storeId] : const <String>[]);
+    return [...front, ...saved, ...rest.map((a) => a.id).where((id) => !front.contains(id))];
   }
 
   void saveOrder(List<String> ids) {

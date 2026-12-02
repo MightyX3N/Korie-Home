@@ -194,6 +194,7 @@ class KorieRadio extends ChangeNotifier {
   /// Reads the kept lists, freshens them, and starts the last station when that is set.
   Future<void> start(Store store) async {
     _store = store;
+    KoriePlayer.instance.audio.onNext = next;
     _p ??= await SharedPreferences.getInstance();
     _zone = await Android.timeZone();
     try {
@@ -273,6 +274,17 @@ class KorieRadio extends ChangeNotifier {
     await KoriePlayer.instance.audio.play(Track(url: s.url, title: s.name, image: s.favicon, source: 'Radio'));
     // The directory asks players to count a click when a station is started.
     unawaited(download('$api/json/url/${s.id}').then((_) {}, onError: (_) {}));
+  }
+
+  /// The next station after the one playing: in the list it is in (the country's stations, or
+  /// those nearby), round to the start.
+  Future<void> next() async {
+    final now = KoriePlayer.instance.audio.now;
+    for (final list in [stations, nearby]) {
+      final i = list.indexWhere((s) => now != null && s.url == now.url && s.name == now.title);
+      if (i >= 0 && list.length > 1) return play(list[(i + 1) % list.length]);
+    }
+    if (stations.isNotEmpty) return play(stations.first);
   }
 
   bool isPlaying(Station s) {

@@ -32,6 +32,9 @@ class AudioPlayback extends ChangeNotifier {
   AudioPlayer? _p;
   Track? now;
   bool playing = false;
+
+  /// The next station (Radio sets it).
+  Future<void> Function()? onNext;
   bool buffering = false;
   StreamSubscription? _sub;
 
@@ -110,6 +113,7 @@ class AudioPlayback extends ChangeNotifier {
           onOk: () async => openNowPlaying(),
           onToggle: toggle,
           onHold: () => stop(),
+          onNext: onNext,
         ),
     ]);
     notifyListeners();

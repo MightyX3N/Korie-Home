@@ -1,7 +1,7 @@
 name: korie
 description: "Korie: a launcher for TV, car, phone and desktop."
 publish_to: 'none'
-version: 2.27.0+81
+version: 2.28.0+82
 
 environment:
   sdk: ^3.14.0
@@ -16,10 +16,10 @@ dependencies:
   flutter:
     sdk: flutter
   just_audio: ^0.10.6
+  maplibre_gl: ^0.28.1
   material_ui: ^1.1.0
   path_provider: ^2.1.6
   shared_preferences: ^2.5.6
-
 dev_dependencies:
   flutter_test:
     sdk: flutter

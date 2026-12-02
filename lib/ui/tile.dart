@@ -1,6 +1,7 @@
 import 'perf.dart';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,6 +27,30 @@ class CardLook {
 /// Key handling here is limited to what Hume does with its own key code and Flutter has no
 /// standard behaviour for: OK opens on release and holding OK (or Menu) opens the options;
 /// while the card is being moved the arrows move it. Arrow keys otherwise go to Flutter's focus.
+/// Whether the last thing used was a remote, keyboard or controller (true) or a finger (false).
+class LastInput {
+  static final byKeys = ValueNotifier<bool>(false);
+  static bool _started = false;
+
+  static void start() {
+    if (_started) return;
+    _started = true;
+    HardwareKeyboard.instance.addHandler((e) {
+      if (e is KeyDownEvent) byKeys.value = true;
+      return false;
+    });
+    // The first remote press after a touch is kept by Android (it only leaves touch mode).
+    Android.also('keysUsed', () {
+      byKeys.value = true;
+    });
+    GestureBinding.instance.pointerRouter.addGlobalRoute((e) {
+      if (e is PointerDownEvent && e.kind != PointerDeviceKind.mouse) {
+        byKeys.value = false;
+      }
+    });
+  }
+}
+
 class AppCard extends StatefulWidget {
   const AppCard({
     super.key,
@@ -42,6 +67,7 @@ class AppCard extends StatefulWidget {
     this.onFocused,
     this.firstInRow = false,
     this.lastInRow = false,
+    this.touchHidesFocus = false,
   });
   final CardLook look;
   final Geo geo;
@@ -58,6 +84,10 @@ class AppCard extends StatefulWidget {
   /// Left on the first card of a row and Right on the last one do nothing (as in Hume), so the
   /// focus never jumps off the row to something far away.
   final bool firstInRow, lastInRow;
+
+  /// In a car, used by touch: the focused card is not shown bigger until a key is pressed (a
+  /// remote or controller), so the dock looks as in the mockups.
+  final bool touchHidesFocus;
 
   @override
   State<AppCard> createState() => _AppCardState();
@@ -79,7 +109,13 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    LastInput.start();
     _syncWiggle();
+    LastInput.byKeys.addListener(_mode);
+  }
+
+  void _mode() {
+    if (widget.touchHidesFocus && mounted) setState(() {});
   }
 
   void _syncWiggle() {
@@ -95,6 +131,7 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    LastInput.byKeys.removeListener(_mode);
     wiggle.dispose();
     super.dispose();
   }
@@ -159,7 +196,8 @@ class _AppCardState extends State<AppCard> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final g = widget.geo;
-    final lit = focused || hover;
+    final touch = widget.touchHidesFocus && !LastInput.byKeys.value;
+    final lit = (focused && !touch) || hover;
     final scale = pressed && !held ? 1.12 : (lit ? Geo.focus : 1.0);
     final look = widget.look;
     Widget face;

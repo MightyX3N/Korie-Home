@@ -21,6 +21,7 @@ class IslandItem {
     this.onOk,
     this.onHold,
     this.onToggle,
+    this.onNext,
     this.rank = 0,
   });
 
@@ -32,6 +33,9 @@ class IslandItem {
   /// true: playing (bars, OK on them pauses); false: paused; null: not media.
   final bool? playing;
   final Future<void> Function()? onOk, onHold, onToggle;
+
+  /// The next song or station (the car's Home shows a button for it).
+  final Future<void> Function()? onNext;
 
   /// Higher shows first: updates 40 (so one is never hidden behind what plays; what plays is
   /// then a small icon beside it), Korie's own player 30, an add-on playing 25, a page running in
@@ -158,6 +162,11 @@ class Island extends ChangeNotifier {
             await refreshMedia();
           },
           onHold: () => Android.mediaAction('${m['pkg']}', 'stop'),
+          onNext: () async {
+            await Android.mediaAction('${m['pkg']}', 'next');
+            await Future<void>.delayed(const Duration(milliseconds: 400));
+            await refreshMedia();
+          },
         ),
     ];
     notifyListeners();

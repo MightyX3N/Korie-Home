@@ -31,6 +31,13 @@ void _androidLicences() {
         'Copyright 2021 Muntashir Al-Islam. GNU Lesser General Public License 3.0; source: https://github.com/MuntashirAkon/spake2-java. Korie\'s source (https://github.com/MightyX3N/Korie-Home) can be rebuilt with a changed version of it.\n\n${await t('LGPL-3.0.txt')}\n\n${await t('GPL-3.0.txt')}');
     yield LicenseEntryWithLineBreaks(['Conscrypt'], 'Copyright The Android Open Source Project. Apache License 2.0.\n\n${await t('Apache-2.0.txt')}');
     yield LicenseEntryWithLineBreaks(['Bouncy Castle'], await t('BouncyCastle.txt'));
+    // In a car: navigation and the map.
+    yield LicenseEntryWithLineBreaks(['Ferrostar'], await t('Ferrostar-BSD-3.txt'));
+    yield LicenseEntryWithLineBreaks(['MapLibre Native'], await t('MapLibre-Native-BSD-2.txt'));
+    yield LicenseEntryWithLineBreaks(['JNA'], 'Java Native Access, used under the Apache License 2.0 (dual licensed Apache-2.0 or LGPL-2.1-or-later).\n\n${await t('Apache-2.0.txt')}');
+    yield LicenseEntryWithLineBreaks(['OkHttp', 'kotlinx.coroutines', 'kotlinx.serialization', 'kotlinx-datetime', 'AndroidX'], 'Apache License 2.0.\n\n${await t('Apache-2.0.txt')}');
+    yield const LicenseEntryWithLineBreaks(['OpenFreeMap', 'OpenMapTiles', 'OpenStreetMap'],
+        'Map tiles: OpenFreeMap (openfreemap.org). Map data: © OpenMapTiles, © OpenStreetMap contributors (ODbL). Routes: Valhalla on the server of FOSSGIS e.V. (valhalla1.openstreetmap.de). Place search: Photon by komoot (photon.komoot.io).');
   });
 }
 

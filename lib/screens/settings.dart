@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../android.dart';
+import '../car/car.dart';
+import '../car/car_settings.dart';
 import '../geo.dart';
 import '../island.dart';
 import '../store.dart';
@@ -232,6 +234,11 @@ class _SettingsState extends State<Settings> {
           value: 'Set up another TV',
           onTap: () => _push(const YourTvsPage()),
         ),
+      SRow(
+        'Car',
+        value: Car.instance.isCar(store) ? 'On' : 'Off',
+        onTap: () => _push(CarSettings(store: store)),
+      ),
       SRow(
         'Home',
         value: store.wallpaper,

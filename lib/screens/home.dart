@@ -11,6 +11,10 @@ import '../home_cache.dart';
 import '../island.dart';
 import '../store.dart';
 import '../browser/browser.dart';
+import '../car/car.dart';
+import '../car/map.dart';
+import '../car/maps_page.dart';
+import '../car/widgets.dart';
 import '../radio/radio_page.dart';
 import 'store.dart';
 import '../ui/common.dart';
@@ -65,10 +69,34 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
 
   Timer? shelfTimer;
   late final AppLifecycleListener life;
+
+  /// In a car: the map behind Home (see [Car]).
+  bool get inCar => Car.instance.isCar(store);
+  final mapControl = MapControl();
+
+  /// Maps is open over Home: Home's own map is put away meanwhile (one map at a time).
+  bool _mapsOpen = false;
+
+  /// The screen's geometry as last built.
+  Geo? _geo;
+
+  Future<void> _openMaps({required bool island}) {
+    setState(() => _mapsOpen = true);
+    return openMaps(context, store, capsule: (g) => _capsule(g, island: island)).then((_) {
+      if (mounted) setState(() => _mapsOpen = false);
+    });
+  }
+  bool _watching = false;
+
   @override
   void initState() {
     super.initState();
     store.addListener(_changed);
+    Car.instance.addListener(_carChanged);
+    Island.instance.addListener(_islandChanged);
+    mapControl.addListener(_islandChanged);
+    LastInput.byKeys.addListener(_keysBack);
+    Car.instance.start().then((_) => _carChanged());
     Android.onAppsChanged(_loadApps);
     // What was loaded at start (or last time) is on screen at once; fresh lists follow.
     final cache = HomeCache.instance;
@@ -115,6 +143,11 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   @override
   void dispose() {
     store.removeListener(_changed);
+    Car.instance.removeListener(_carChanged);
+    Island.instance.removeListener(_islandChanged);
+    mapControl.removeListener(_islandChanged);
+    LastInput.byKeys.removeListener(_keysBack);
+    if (_watching) Car.instance.unwatch();
     shelfTimer?.cancel();
     life.dispose();
     scrollAnim.dispose();
@@ -128,6 +161,45 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   void _changed() {
     if (mounted) setState(() {});
     _loadShelf();
+    _carChanged();
+  }
+
+  /// Car or TV may have changed (Settings › Car, or Korie seeing GPS): Maps among the apps, the
+  /// map's positions, and Android's navigation bar.
+  void _carChanged() {
+    if (!mounted) return;
+    final car = inCar;
+    final firstBefore = shown.isEmpty ? null : shown.first;
+    _loadExtras();
+    if (car && !_watching) {
+      _watching = true;
+      Car.instance.watch();
+    } else if (!car && _watching) {
+      _watching = false;
+      Car.instance.unwatch();
+    }
+    // Bars shown: Korie sits between them (manual), not under them (edge to edge).
+    final mode = car && !store.hideNavBar ? SystemUiMode.manual : SystemUiMode.immersiveSticky;
+    if (mode != _uiMode) {
+      _uiMode = mode;
+      mode == SystemUiMode.manual
+          ? SystemChrome.setEnabledSystemUIMode(mode, overlays: SystemUiOverlay.values)
+          : SystemChrome.setEnabledSystemUIMode(mode);
+    }
+    setState(() {});
+    // In a car Maps and Radio move to the front of the dock: stay on the first app, not the one
+    // that was first a moment ago.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ids = shown;
+      if (!mounted || ids.isEmpty || firstBefore == null || ids.first == firstBefore) return;
+      if (nodeFor(firstBefore).hasPrimaryFocus) nodeFor(ids.first).requestFocus();
+    });
+  }
+
+  SystemUiMode _uiMode = SystemUiMode.immersiveSticky;
+
+  void _islandChanged() {
+    if (mounted && inCar) setState(() {});
   }
 
   bool _firstFocus = true;
@@ -157,6 +229,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
   /// Korie's own cards among the apps: the Store, the Browser and Radio.
   void _loadExtras() {
     final extra = <App>[
+      if (inCar) App(id: Store.mapsId, label: 'Maps', system: true),
       App(id: Store.storeId, label: 'Store', system: true),
       App(id: Store.browserId, label: 'Browser', system: true),
       App(id: Store.radioId, label: 'Radio', system: true),
@@ -165,11 +238,16 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     if (same) return;
     _extra = extra;
     HomeCache.instance.setExtra(extra);
-    setState(() => apps = [..._android, ...extra]);
+    if (_ready) {
+      setState(() => apps = [..._android, ...extra]);
+    } else {
+      apps = [..._android, ...extra];
+    }
   }
 
   /// Korie's own cards among the apps: no App Info or Uninstall for these.
-  static bool isOwn(String id) => id == Store.settingsId || id == Store.folderId || id == Store.browserId || id == Store.storeId || id == Store.radioId;
+  static bool isOwn(String id) =>
+      id == Store.settingsId || id == Store.folderId || id == Store.browserId || id == Store.storeId || id == Store.radioId || id == Store.mapsId;
 
   Future<void> _loadShelf() async {
     final r = await HomeCache.instance.refreshDevice();
@@ -232,8 +310,18 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     if (id == Store.radioId) {
       return const CardLook(label: 'Radio', icon: Icons.radio_rounded, colors: [Color(0xFFE0533D), Color(0xFF8E2418)], caption: 'Radio');
     }
+    if (id == Store.mapsId) {
+      return const CardLook(label: 'Maps', icon: Icons.map_outlined, colors: [Color(0xFF3FC383), Color(0xFF16955A)], caption: 'Maps');
+    }
     final a = apps.firstWhere((x) => x.id == id);
     return CardLook(label: a.label, app: a);
+  }
+
+  /// A remote is used again after a finger scrolled the page: bring the focused app back into view.
+  void _keysBack() {
+    final g = _geo, ids = shown;
+    if (!LastInput.byKeys.value || g == null || !mounted || focusedIndex >= ids.length) return;
+    if (nodeFor(ids[focusedIndex]).hasPrimaryFocus) _focused(focusedIndex, g);
   }
 
   void _focused(int i, Geo g) {
@@ -253,20 +341,41 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     scrollAnim.forward(from: 0);
   }
 
+  /// After a flick: the page keeps moving the way it was thrown and slows to a stop.
+  void _fling(double velocity, double max) {
+    final from = scroll;
+    final target = (from - velocity * 0.3).clamp(0.0, max);
+    if ((target - from).abs() < 1) return;
+    scrollFrom = from;
+    scrollTo = target;
+    scrollAnim.duration = Motion.d(Duration(milliseconds: (250 + (target - from).abs() * 0.6).clamp(250, 900).round()));
+    scrollAnim.forward(from: 0);
+  }
+
   void open(String id) {
+    Future<void>? page;
     if (id == Store.settingsId) {
-      Navigator.of(context).push(_fade(Settings(store: store)));
+      page = Navigator.of(context).push(_fade(Settings(store: store)));
     } else if (id == Store.folderId) {
-      Navigator.of(context).push(_fade(Folder(store: store, apps: apps)));
+      page = Navigator.of(context).push(_fade(Folder(store: store, apps: apps)));
     } else if (id == Store.browserId) {
-      Navigator.of(context).push(_fade(KorieBrowser(store: store)));
+      page = Navigator.of(context).push(_fade(KorieBrowser(store: store)));
     } else if (id == Store.storeId) {
-      Navigator.of(context).push(_fade(const KorieStore()));
+      page = Navigator.of(context).push(_fade(const KorieStore()));
     } else if (id == Store.radioId) {
-      Navigator.of(context).push(_fade(const RadioPage()));
+      page = Navigator.of(context).push(_fade(const RadioPage()));
+    } else if (id == Store.mapsId) {
+      page = _openMaps(island: true);
     } else {
       Android.launch(id);
     }
+    // Back on the card that opened it (the page scrolls to it), not wherever focus went before.
+    page?.then((_) {
+      final i = shown.indexOf(id);
+      if (!mounted || i < 0) return;
+      nodeFor(id).requestFocus();
+      if (_geo != null) _focused(i, _geo!);
+    });
   }
 
   Future<void> options(String id, Geo g, int index) async {
@@ -431,7 +540,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         color: Colors.black,
         child: LayoutBuilder(
           builder: (context, c) {
-            final g = Geo(c.maxWidth, c.maxHeight);
+            final g = _geo = Geo(c.maxWidth, c.maxHeight);
             // Built again only when something changes; the scroll itself just moves what is built
             // (see the grid below), so a row change does not rebuild every app 60 times a second.
             return _page(context, g);
@@ -441,10 +550,75 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
     );
   }
 
+  /// The status capsule; [island] false leaves out what plays (Home in a car shows it big).
+  Widget _capsule(Geo g, {bool island = true}) => _Capsule(
+    store: store,
+    g: g,
+    media: island,
+    // The gear opens Control Center (Korie's Settings are its gear button).
+    onSettings: () => ControlCenter.open(context, store),
+    onProfile: () => Navigator.of(context).push(_fade(Profiles(store: store))),
+  );
+
+  /// The map behind Home in a car (C1–C3), darkening as the apps below the dock scroll over it.
+  List<Widget> _carMap(Geo g, NavState? nav) {
+    final m = mockScale(g.h);
+    return [
+      Positioned.fill(
+        child: KorieMap(
+          style: mapStyleFor(store.mapColours, Car.instance.position.value),
+          control: mapControl,
+          scale: m,
+          zoom: 16,
+          route: nav?.line ?? const [],
+          destination: nav == null || nav.line.isEmpty ? null : nav.line.last,
+          // The car sits right of what plays and above the dock (as in the mockups).
+          insets: EdgeInsets.only(top: 60 * m, left: g.w * 0.33, bottom: 260 * m),
+        ),
+      ),
+      Positioned.fill(
+        child: IgnorePointer(
+          child: AnimatedBuilder(
+            animation: scrollAnim,
+            builder: (context, _) => ColoredBox(color: Colors.black.withValues(alpha: (scroll / (g.dockTop * 0.6)).clamp(0.0, 1.0) * 0.6)),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  /// Over the map in a car: the next turn and arrival (C2), what plays, Re-center (C3), the credit.
+  List<Widget> _carOverlays(Geo g, NavState? nav, IslandItem? playing, bool showMap) {
+    Widget fading(Widget w) => AnimatedBuilder(
+      animation: scrollAnim,
+      child: w,
+      builder: (context, w) => Opacity(opacity: (1 - scroll / (g.dockTop * 0.4)).clamp(0.0, 1.0), child: w),
+    );
+    return [
+      if (nav != null) ...[
+        Positioned(
+          left: g.side,
+          top: g.dp(20),
+          width: g.dp(300),
+          child: fading(TurnCard(nav: nav, g: g, onTap: () => _openMaps(island: true))),
+        ),
+        if (!nav.arrived) Positioned(left: g.side, top: g.dp(20) + g.dp(126), child: fading(EtaChip(nav: nav, g: g))),
+      ],
+      if (playing != null) Positioned(left: g.side, bottom: g.h - g.dockTop + g.dp(18), child: fading(NowPlayingBig(item: playing, g: g))),
+      if (showMap && !mapControl.following) Positioned(right: g.dockOuter + g.dp(2), top: g.dockTop - g.dp(58), child: fading(recenterPill(g, mapControl.recenter))),
+      if (showMap) Positioned(right: g.dockOuter + g.dp(4), bottom: g.h - g.dockTop + g.dp(6), child: fading(mapCredit(g))),
+    ];
+  }
+
   Widget _page(BuildContext context, Geo g) {
     final ids = shown;
     final row = focusedIndex ~/ g.cols;
-    final hasItem = shelf.isNotEmpty;
+    // In a car: the map instead of the carousel, what plays big on the left, the next turn.
+    final car = inCar;
+    final nav = car ? Car.instance.nav : null;
+    final showMap = car && (store.mapAlways || nav != null) && !_mapsOpen;
+    final playing = car ? Island.instance.items.where((i) => i.playing != null).firstOrNull : null;
+    final hasItem = !car && shelf.isNotEmpty;
     final item = hasItem ? shelf[heroIndex.clamp(0, shelf.length - 1)] : null;
     // Where the scroll is going (not where it is this frame): the page is not built every frame.
     final heroShown = hasItem && scrollTo < 1 && (carouselFocused || row == 0);
@@ -459,6 +633,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
         Positioned.fill(
           child: DecoratedBox(decoration: BoxDecoration(gradient: wall)),
         ),
+        if (showMap) ..._carMap(g, nav),
         Positioned.fill(
           child: AnimatedSwitcher(
             duration: Motion.d(const Duration(milliseconds: 300)),
@@ -528,6 +703,16 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
             ),
           ),
 
+        // Over the map: the map is moved by a finger above the dock; from the dock down a finger
+        // moves the apps (this keeps the map from taking those touches).
+        if (showMap)
+          AnimatedBuilder(
+            animation: scrollAnim,
+            // Once the apps are scrolled up over the map, a finger anywhere moves the apps.
+            builder: (context, _) => Positioned(left: 0, right: 0, bottom: 0, top: scroll > 1 ? 0 : g.dockTop, child: const ColoredBox(color: Color(0x00000000))),
+          ),
+        if (car) ..._carOverlays(g, nav, playing, showMap),
+
         // Dock and app grid. Scrolls by itself (no scroll view), so focus never jumps the page;
         // slides away while the carousel has the focus.
         TweenAnimationBuilder<double>(
@@ -552,6 +737,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
                       firstInRow: i % g.cols == 0,
                       lastInRow: i % g.cols == g.cols - 1 || i == ids.length - 1,
                       moving: movingId == id,
+                      touchHidesFocus: car,
                       onFocused: () => _focused(i, g),
                       onOpen: () => open(id),
                       onHold: () => options(id, g, i),
@@ -562,25 +748,28 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
               ],
             ),
           ),
+          // A swipe anywhere on the screen moves the page with the finger and keeps going after a
+          // flick. (The swipe area used to move up with the apps, so a swipe soon ran off it.)
           builder: (context, v, cards) => Positioned.fill(
-            child: AnimatedBuilder(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragDown: (_) => scrollAnim.stop(),
+              onVerticalDragUpdate: (d) {
+                final max = g.scrollFor((ids.length - 1) ~/ g.cols);
+                scrollFrom = (scroll - d.delta.dy).clamp(0, max);
+                scrollTo = scrollFrom;
+                scrollAnim.value = 1;
+                setState(() {});
+              },
+              onVerticalDragEnd: (d) => _fling(d.primaryVelocity ?? 0, g.scrollFor((ids.length - 1) ~/ g.cols)),
+              child: AnimatedBuilder(
               animation: scrollAnim,
               child: cards,
               builder: (context, cards) {
                 final s = scroll;
                 return Transform.translate(
                   offset: Offset(0, v - s),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onVerticalDragUpdate: (d) {
-                      final last = (ids.length - 1) ~/ g.cols;
-                      final max = g.scrollFor(last);
-                      scrollFrom = (scroll - d.delta.dy).clamp(0, max);
-                      scrollTo = scrollFrom;
-                      scrollAnim.value = 1;
-                      setState(() {});
-                    },
-                    child: Stack(
+                  child: Stack(
                       clipBehavior: Clip.none,
                       children: [
                         if (s > 1)
@@ -595,20 +784,22 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
                           top: g.dockTop,
                           width: g.w - 2 * g.dockOuter,
                           height: g.dockH,
-                          child: GlassPanel(
-                            rect: Rect.fromLTWH(g.dockOuter, g.dockTop - s + v, g.w - 2 * g.dockOuter, g.dockH),
-                            screen: screen,
-                            radius: g.radius * 2.2,
-                            blurred: blurred,
-                            wallpaper: wall,
-                          ),
+                          child: showMap
+                              ? DecoratedBox(decoration: mapGlass(g.radius * 2.2))
+                              : GlassPanel(
+                                  rect: Rect.fromLTWH(g.dockOuter, g.dockTop - s + v, g.w - 2 * g.dockOuter, g.dockH),
+                                  screen: screen,
+                                  radius: g.radius * 2.2,
+                                  blurred: blurred,
+                                  wallpaper: wall,
+                                ),
                         ),
                         Positioned.fill(child: cards!),
                       ],
                     ),
-                  ),
                 );
               },
+            ),
             ),
           ),
         ),
@@ -619,13 +810,7 @@ class HomeState extends State<Home> with TickerProviderStateMixin {
           top: g.dp(20),
           child: AnimatedBuilder(
             animation: scrollAnim,
-            child: _Capsule(
-              store: store,
-              g: g,
-              // The gear opens Control Center (Korie's Settings are its gear button).
-              onSettings: () => ControlCenter.open(context, store),
-              onProfile: () => Navigator.of(context).push(_fade(Profiles(store: store))),
-            ),
+            child: _capsule(g, island: !car || playing == null),
             builder: (context, capsule) => Opacity(opacity: (1 - scroll / (g.dockTop * 0.4)).clamp(0.0, 1.0), child: capsule),
           ),
         ),
@@ -791,9 +976,12 @@ class _Dots extends StatelessWidget {
 
 /// Time and profile picture on a faint glass capsule, top right.
 class _Capsule extends StatefulWidget {
-  const _Capsule({required this.store, required this.g, required this.onProfile, required this.onSettings});
+  const _Capsule({required this.store, required this.g, required this.onProfile, required this.onSettings, this.media = true});
   final Store store;
   final Geo g;
+
+  /// Show what plays (false on Home in a car, which shows it big on the left).
+  final bool media;
   final VoidCallback onProfile, onSettings;
   @override
   State<_Capsule> createState() => _CapsuleState();
@@ -846,7 +1034,7 @@ class _CapsuleState extends State<_Capsule> {
   @override
   Widget build(BuildContext context) {
     final g = widget.g;
-    final all = island.items;
+    final all = [for (final i in island.items) if (widget.media || i.playing == null) i];
     final item = all.where((i) => i.key == _shown).firstOrNull ?? (all.isEmpty ? null : all.first);
     // The others as small icons after it (an update while music plays, say).
     final others = [for (final i in all) if (i.key != item?.key) i].take(3).toList();
