@@ -48,6 +48,11 @@ android {
         }
     }
 
+    // Release builds otherwise run Android lint over every plugin too (MapLibre's is heavy and
+    // stalled the release build); Korie's own checks are flutter analyze and the tests.
+    lint {
+        checkReleaseBuilds = false
+    }
     buildTypes {
         release {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

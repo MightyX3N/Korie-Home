@@ -34,7 +34,11 @@ jobs:
           flutter-version: 3.50.1
       - name: Maven Central mirror
         if: env.DONE != '1'
-        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/mirror.gradle.kts ~/.gradle/init.d/
+        # GitHub's machines have room for more than the 1.5 GB the project asks for (it suits small
+        # machines); the user's own settings win over the project's.
+        run: |
+          mkdir -p ~/.gradle/init.d && cp .github/gradle/mirror.gradle.kts ~/.gradle/init.d/
+          echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g" >> ~/.gradle/gradle.properties
       - uses: gradle/actions/setup-gradle@v4
         if: env.DONE != '1'
       - name: Signing key
@@ -52,7 +56,7 @@ jobs:
           CODE=$(grep '^version:' pubspec.yaml | sed 's/.*+//')
           flutter pub get
           # Gradle's steps in the log (Flutter hides them otherwise), so a stall shows where it is.
-          flutter build apk --release --build-name "$V" --build-number "$CODE" -v | grep --line-buffered -E "> Task|BUILD|FAIL|rror|Built|Downloading|Could not" || true
+          flutter build apk --release --build-name "$V" --build-number "$CODE" -v 2>&1 | grep --line-buffered -E "> Task|BUILD|FAIL|rror|Built|Downloading|Could not|What went wrong| > |Exception|lint" || true
           [ -f build/app/outputs/flutter-apk/app-release.apk ] || { echo "The APK was not built" >&2; exit 1; }
           cp build/app/outputs/flutter-apk/app-release.apk korie.apk
           # The APK must carry the same signature as earlier releases.
