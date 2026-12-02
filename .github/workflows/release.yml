@@ -47,7 +47,7 @@ jobs:
           CODE=$(grep '^version:' pubspec.yaml | sed 's/.*+//')
           flutter pub get
           # Gradle's steps in the log (Flutter hides them otherwise), so a stall shows where it is.
-          flutter build apk --release --build-name "$V" --build-number "$CODE" -v | grep -E "> Task|BUILD|FAIL|rror|Built|Downloading|Could not" || true
+          flutter build apk --release --build-name "$V" --build-number "$CODE" -v | grep --line-buffered -E "> Task|BUILD|FAIL|rror|Built|Downloading|Could not" || true
           [ -f build/app/outputs/flutter-apk/app-release.apk ] || { echo "The APK was not built" >&2; exit 1; }
           cp build/app/outputs/flutter-apk/app-release.apk korie.apk
           # The APK must carry the same signature as earlier releases.
