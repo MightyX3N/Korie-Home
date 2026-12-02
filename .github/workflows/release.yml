@@ -41,11 +41,14 @@ jobs:
           echo "$KEY" | base64 -d > android/korie.keystore
       - name: Build
         if: env.DONE != '1'
+        timeout-minutes: 45
         run: |
           V=$(sed -n 1p VERSION)
           CODE=$(grep '^version:' pubspec.yaml | sed 's/.*+//')
           flutter pub get
-          flutter build apk --release --build-name "$V" --build-number "$CODE"
+          # Gradle's steps in the log (Flutter hides them otherwise), so a stall shows where it is.
+          flutter build apk --release --build-name "$V" --build-number "$CODE" -v | grep -E "> Task|BUILD|FAIL|rror|Built|Downloading|Could not" || true
+          [ -f build/app/outputs/flutter-apk/app-release.apk ] || { echo "The APK was not built" >&2; exit 1; }
           cp build/app/outputs/flutter-apk/app-release.apk korie.apk
           # The APK must carry the same signature as earlier releases.
           SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
